@@ -588,6 +588,24 @@ export const HospitalOnboarding: React.FC = () => {
         });
         const orderJson = await orderRes.json();
 
+        if (orderJson.success && orderJson.data?.paymentSessionId && (window as any).Cashfree) {
+          const cashfree = (window as any).Cashfree({
+            mode: orderJson.data.environment === 'production' ? 'production' : 'sandbox',
+          });
+          const cfResult = await cashfree.checkout({
+            paymentSessionId: orderJson.data.paymentSessionId,
+            redirectTarget: '_modal',
+          });
+          if (cfResult?.error) {
+            setErrorMsg(cfResult.error.message || 'Cashfree checkout was cancelled or failed. Please try again.');
+            return;
+          }
+          // Payment / Mandate completed in popup modal -> provision hospital immediately!
+          sessionStorage.removeItem('queueless_pending_onboarding');
+          await executeSubscriptionProvisioning();
+          return;
+        }
+
         if (orderJson.success && orderJson.data?.hostedCheckoutUrl) {
           window.location.href = orderJson.data.hostedCheckoutUrl;
           return;

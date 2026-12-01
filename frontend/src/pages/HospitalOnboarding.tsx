@@ -523,28 +523,8 @@ export const HospitalOnboarding: React.FC = () => {
       return;
     }
 
-    // Validate Card or UPI
-    if (paymentMode === 'CARD') {
-      const cleanNum = cardNumber.replace(/\s/g, '');
-      if (!cardHolder.trim()) {
-        setErrorMsg('Please enter Cardholder Name.');
-        return;
-      }
-      if (cleanNum.length < 15) {
-        setErrorMsg('Please enter a valid 16-digit Credit or Debit Card Number.');
-        return;
-      }
-      if (!cardExpiry.includes('/') || cardExpiry.replace(/\D/g, '').length < 4) {
-        setErrorMsg('Please enter a valid card expiration date (MM/YY).');
-        return;
-      }
-      if (cardCvc.length < 3) {
-        setErrorMsg('Please enter a valid 3 or 4-digit Security CVV / CVC.');
-        return;
-      }
-      await executeSubscriptionProvisioning();
-    } else {
-      // Redirect directly to Official Cashfree Payments Checkout
+    // Launch Official Cashfree Payments Checkout Popup (_modal) for both UPI & Card
+    if (true) {
       setIsProcessing(true);
       setErrorMsg(null);
       try {
@@ -1516,115 +1496,38 @@ export const HospitalOnboarding: React.FC = () => {
 
               {/* Gateway-Specific Form */}
               <form onSubmit={handleInitiatePayment} className="space-y-4 pt-2">
-                {paymentMode === 'CARD' ? (
-                  <div className="p-5 bg-slate-50 dark:bg-slate-950/70 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-                      <div className="flex items-center gap-2">
-                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        <span>Card Details for AutoPay Recurring Mandate</span>
-                      </div>
-                      <div className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
-                        <Lock className="w-3 h-3" />
-                        <span>256-Bit Cryptographic SSL</span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                        Cardholder Name *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Dr. John Smith / Hospital Director"
-                        value={cardHolder}
-                        onChange={(e) => setCardHolder(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                          Card Number *
-                        </label>
-                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded ${getCardBrand(cardNumber).color}`}>
-                          {getCardBrand(cardNumber).badge}
-                        </span>
-                      </div>
-                      <div className="relative">
-                        <CreditCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                        <input
-                          type="text"
-                          required
-                          maxLength={19}
-                          placeholder="4242 4242 4242 4242"
-                          value={cardNumber}
-                          onChange={handleCardNumberChange}
-                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                          Expiration (MM/YY) *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          maxLength={5}
-                          placeholder="12/28"
-                          value={cardExpiry}
-                          onChange={handleExpiryChange}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:outline-none text-center"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                          Security CVV / CVC *
-                        </label>
-                        <input
-                          type="password"
-                          required
-                          placeholder="888"
-                          maxLength={4}
-                          value={cardCvc}
-                          onChange={(e) => setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:outline-none text-center"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200 dark:border-slate-800">
-                      <span>✓ Supported: Visa, Mastercard, RuPay & American Express</span>
-                      <span>✓ ₹0 Pre-authorization</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-5 bg-gradient-to-br from-emerald-50/80 to-teal-50/40 dark:from-emerald-950/40 dark:to-teal-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                      <div className="flex items-center gap-2">
+                <div className="p-5 bg-gradient-to-br from-emerald-50/80 to-teal-50/40 dark:from-emerald-950/40 dark:to-teal-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                    <div className="flex items-center gap-2">
+                      {paymentMode === 'CARD' ? (
+                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      ) : (
                         <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        <span>Official Cashfree Payments Checkout</span>
-                      </div>
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase border border-emerald-200 dark:border-emerald-800">
-                        Live Production Gateway
+                      )}
+                      <span>
+                        {paymentMode === 'CARD'
+                          ? 'Official Cashfree Card Checkout (Visa / Mastercard / RuPay / Amex)'
+                          : 'Official Cashfree UPI & NetBanking Checkout'}
                       </span>
                     </div>
-
-                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Clicking the button below redirects you directly to the official <strong>Cashfree Payments Checkout</strong>, where you can pay securely via <strong>UPI (GPay, PhonePe, Paytm, BHIM), Cards, or NetBanking</strong>.
-                    </p>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/60">
-                      <span>✓ Powered by <strong>Cashfree Payments</strong> • PCI-DSS Level 1</span>
-                      <span>✓ Instant Hospital Workspace Activation</span>
-                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase border border-emerald-200 dark:border-emerald-800">
+                      Live In-Page Popup
+                    </span>
                   </div>
-                )}
+
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Clicking the button below opens the official <strong>Cashfree Payments Popup</strong> right here — pay securely via{' '}
+                    {paymentMode === 'CARD'
+                      ? <strong>Credit / Debit Cards (Visa, Mastercard, RuPay, Amex)</strong>
+                      : <strong>UPI (GPay, PhonePe, Paytm, BHIM), Cards, or NetBanking</strong>}
+                    {' '}with zero page redirect.
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/60">
+                    <span>✓ Powered by <strong>Cashfree Payments</strong> • PCI-DSS Level 1</span>
+                    <span>✓ Instant Hospital Workspace Activation</span>
+                  </div>
+                </div>
 
                 {/* Explicit AutoPay Recurring Mandate Consent & 14-Day Free Pilot Terms */}
                 <div className="p-4 bg-emerald-50/60 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200/90 dark:border-emerald-800/80 space-y-3">

@@ -89,8 +89,10 @@ function Navigation() {
     location.pathname.startsWith('/status') ||
     location.pathname === '/doctor' ||
     location.pathname.startsWith('/doctor') ||
+    location.pathname.includes('/doctor') ||
     location.pathname === '/reception' ||
     location.pathname.startsWith('/reception') ||
+    location.pathname.includes('/reception') ||
     location.pathname === '/admin' ||
     location.pathname.startsWith('/admin') ||
     location.pathname.endsWith('/admin') ||

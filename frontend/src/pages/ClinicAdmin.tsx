@@ -1166,14 +1166,97 @@ export const ClinicAdmin: React.FC = () => {
   }
 
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 pb-24 print:p-0 print:m-0 print:max-w-none text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#FAF9F6] dark:bg-slate-950 text-slate-900 dark:text-slate-100 print:block print:bg-white">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 animate-bounce">
+        <div className="fixed top-6 right-6 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 animate-bounce print:hidden">
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           <span>{toastMessage}</span>
         </div>
       )}
+
+      {/* Full-Height Left App Shell Sidebar */}
+      <aside className="w-full lg:w-64 shrink-0 bg-white dark:bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 lg:h-screen lg:sticky lg:top-0 flex flex-col justify-between p-4 gap-4 print:hidden">
+        <div className="flex flex-col gap-4 min-h-0">
+          <div className="flex items-center gap-3 px-2 py-1">
+            {clinicLogo || clinic?.logoUrl ? (
+              <img
+                src={clinicLogo || clinic?.logoUrl}
+                alt={clinic?.name}
+                className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 object-contain p-0.5 bg-white shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center font-black text-sm shrink-0">
+                Q
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="text-sm font-black text-slate-900 dark:text-white truncate">{clinic?.name || "City Health"}</div>
+              <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Hospital Admin</div>
+            </div>
+          </div>
+
+          <nav className="flex flex-row lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto scrollbar-none">
+            {[
+              { id: "OVERVIEW", label: "Dashboard", icon: BarChart3 },
+              { id: "ANALYTICS", label: "Rush Analytics", icon: TrendingUp },
+              { id: "DOCTORS", label: `Doctors (${clinic?.doctors?.length || 0})`, icon: Users },
+              { id: "SERVICES", label: `Services & Fees (${clinic?.services?.length || 0})`, icon: DollarSign },
+              { id: "PAYMENTS", label: "Bank & UPI Gateway", icon: CreditCard },
+              { id: "PROFILE", label: "Profile & Branding", icon: Building2 },
+              { id: "RULES", label: "Queue & Cash Rules", icon: Sliders },
+              { id: "SECURITY", label: "Passwords & Security", icon: KeyRound },
+              { id: "STANDEE", label: "Print QR Standee", icon: QrCode },
+              { id: "ADDONS", label: "Add-Ons & Upgrades", icon: Zap },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id as any)}
+                  className={`inline-flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold rounded-xl transition-all cursor-pointer shrink-0 lg:w-full text-left ${
+                    isActive
+                      ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-bold"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"}`} />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="hidden lg:flex flex-col gap-2 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+          <div className="px-1">
+            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">Hospital Director</div>
+            <div className="text-[11px] text-slate-500 truncate">/{activeSlug}/admin</div>
+          </div>
+          <div className="h-px bg-slate-200 dark:bg-slate-700 my-0.5" />
+          <a
+            href="/"
+            className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+            <span>Back to site</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              sessionStorage.removeItem(`queueless_admin_auth_${activeSlug}`);
+              setIsAuthenticated(false);
+            }}
+            className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer text-left"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 p-4 sm:p-8 lg:p-10 max-w-6xl space-y-6">
 
       {/* Main Admin Header (Hidden on Print) */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6 print:hidden">
@@ -1323,134 +1406,7 @@ export const ClinicAdmin: React.FC = () => {
       {/* Navigation Tabs (Hidden on Print) with Native Horizontal Momentum Scroll on Mobile */}
       {/* Left Sidebar + Main Content Workspace */}
       <div className="flex flex-col lg:flex-row gap-6 items-start">
-      <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm flex flex-row lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible scrollbar-none print:hidden">
-        <button
-          onClick={() => setActiveTab('OVERVIEW')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'OVERVIEW'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <TrendingUp className="w-4 h-4" />
-          <span>Business Overview</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setActiveTab('ANALYTICS');
-            fetchExecutiveAnalytics();
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'ANALYTICS'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4" />
-          <span>Rush Heatmap & Analytics</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('DOCTORS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'DOCTORS'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Stethoscope className="w-4 h-4" />
-          <span>Doctors & OPD Cabins ({clinic?.doctors?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('SERVICES')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'SERVICES'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <DollarSign className="w-4 h-4" />
-          <span>Services & Fees ({clinic?.services?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('PAYMENTS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'PAYMENTS'
-              ? 'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 shadow-sm border border-emerald-200/60 dark:border-emerald-800/60 font-black'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span>💳 Bank & UPI Gateway</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('PROFILE')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'PROFILE'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Hospital Profile & Branding</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('RULES')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'RULES'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Sliders className="w-4 h-4" />
-          <span>Queue & Cash Policy</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setActiveTab('SECURITY');
-            fetchSecuritySettings();
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'SECURITY'
-              ? 'bg-rose-50 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 shadow-sm border border-rose-200/60 dark:border-rose-800/60 font-bold'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <KeyRound className="w-4 h-4" />
-          <span>Staff Passwords & Security</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('STANDEE')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'STANDEE'
-              ? 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 shadow-sm border border-sky-200/60 dark:border-sky-800/60'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <QrCode className="w-4 h-4" />
-          <span>Print / Download Standee</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('ADDONS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
-            activeTab === 'ADDONS'
-              ? 'bg-amber-50 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 shadow-sm border border-amber-200/60 dark:border-amber-800/60 font-bold'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
-          <span>Add-Ons & Upgrades</span>
-          <span className="text-[9px] bg-gradient-to-r from-amber-500 to-orange-500 text-white px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider ml-auto">MODULAR</span>
-        </button>
-      </aside>
+      
 
       <div className="flex-1 min-w-0 w-full">
 
@@ -3907,6 +3863,7 @@ export const ClinicAdmin: React.FC = () => {
         </div>,
         document.body
       )}
+      </div>
       </div>
       </div>
     </div>

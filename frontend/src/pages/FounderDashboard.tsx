@@ -905,14 +905,85 @@ export const FounderDashboard: React.FC = () => {
   // VIEW: FOUNDER COMMAND CENTER (LOGGED IN)
   // ==============================================================
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-28 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#FAF9F6] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/40 flex items-center gap-2.5 animate-in slide-in-from-top duration-200">
+        <div className="fixed top-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/40 flex items-center gap-2.5 animate-in slide-in-from-top duration-200">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold text-emerald-200">{toastMessage}</span>
         </div>
       )}
+
+      {/* Full-Height Left SuperAdmin Sidebar */}
+      <aside className="w-full lg:w-64 shrink-0 bg-white dark:bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 lg:h-screen lg:sticky lg:top-0 flex flex-col justify-between p-4 gap-4">
+        <div className="flex flex-col gap-4 min-h-0">
+          <div className="flex items-center gap-3 px-2 py-1">
+            <img src="/logo.png" alt="Queueless" className="w-9 h-9 rounded-xl object-contain border border-slate-200 p-0.5 bg-white shrink-0" />
+            <div className="min-w-0">
+              <div className="text-sm font-black text-slate-900 dark:text-white truncate">Queueless OS</div>
+              <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Super Admin</div>
+            </div>
+          </div>
+
+          <nav className="flex flex-row lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto scrollbar-none">
+            {[
+              { id: "CLINICS", label: `Hospitals (${data?.platform?.totalClinics || 5})`, icon: Building2 },
+              { id: "REVIEWS", label: `Reviews (${data?.reviews?.total || 0})`, icon: Star },
+              { id: "LOGINS", label: "Staff Logins", icon: LogIn },
+              { id: "MAP", label: "Live Map", icon: MapPin },
+              { id: "DOCTORS", label: "Doctors & Cabins", icon: Stethoscope },
+              { id: "COUPONS", label: `Coupon Codes (${coupons.length})`, icon: Tag },
+              { id: "PITCH", label: "Pitch & ROI", icon: Award },
+              { id: "SECURITY", label: "Passkeys & Health", icon: ShieldCheck },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id as any)}
+                  className={`inline-flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold rounded-xl transition-all cursor-pointer shrink-0 lg:w-full text-left ${
+                    isActive
+                      ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-bold"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"}`} />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="hidden lg:flex flex-col gap-2 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+          <div className="px-1">
+            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">Founder Command</div>
+            <div className="text-[11px] text-slate-500 truncate">Master SuperAdmin</div>
+          </div>
+          <div className="h-px bg-slate-200 dark:bg-slate-700 my-0.5" />
+          <Link
+            to="/"
+            className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+            <span>Back to site</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              sessionStorage.removeItem("queueless_founder_session_time");
+              setIsAuthenticated(false);
+            }}
+            className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer text-left"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 p-4 sm:p-8 lg:p-10 max-w-7xl space-y-6">
 
       {/* Top Founder Identity Header */}
       <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 text-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-800 relative overflow-hidden">
@@ -1084,103 +1155,7 @@ export const FounderDashboard: React.FC = () => {
       {/* Founder Tab Navigation */}
       {/* Left Sidebar + Main Content Workspace */}
       <div className="flex flex-col lg:flex-row gap-6 items-start">
-      <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm flex flex-row lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible scrollbar-none">
-        <button
-          onClick={() => setActiveTab('CLINICS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'CLINICS'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Building2 className={`w-4 h-4 ${activeTab === 'CLINICS' ? 'text-amber-400 dark:text-amber-600' : 'text-slate-400'}`} />
-          <span>🏥 Partner Hospitals & Revenue ({data?.platform?.totalClinics || 5})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('REVIEWS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'REVIEWS'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Star className={`w-4 h-4 ${activeTab === 'REVIEWS' ? 'text-amber-400 dark:text-amber-600 fill-amber-400 dark:fill-amber-600' : 'text-slate-400'}`} />
-          <span>⭐ Reviews & Feedback ({data?.reviews?.total || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('LOGINS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'LOGINS'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <LogIn className={`w-4 h-4 ${activeTab === 'LOGINS' ? 'text-amber-400 dark:text-amber-600' : 'text-slate-400'}`} />
-          <span>🔐 Staff & Clinic Logins ({data?.platform?.recentLogins?.length || 4})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('MAP')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'MAP'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Globe className={`w-4 h-4 ${activeTab === 'MAP' ? 'text-teal-400 dark:text-teal-600' : 'text-slate-400'}`} />
-          <span>🌍 User Inflow & Geo Map</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('DOCTORS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'DOCTORS'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Stethoscope className={`w-4 h-4 ${activeTab === 'DOCTORS' ? 'text-purple-400 dark:text-purple-600' : 'text-slate-400'}`} />
-          <span>Global Doctors ({clinicsWithDoctors.reduce((acc, c) => acc + (c.doctors?.length || 0), 0)})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('PITCH')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'PITCH'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Award className={`w-4 h-4 ${activeTab === 'PITCH' ? 'text-emerald-400 dark:text-emerald-600' : 'text-slate-400'}`} />
-          <span>Pitch Deck & ROI Simulator</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('COUPONS')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'COUPONS'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Tag className={`w-4 h-4 ${activeTab === 'COUPONS' ? 'text-emerald-400 dark:text-emerald-600' : 'text-slate-400'}`} />
-          <span>🎟️ Coupon Codes ({coupons.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('SECURITY')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
-            activeTab === 'SECURITY'
-              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <ShieldCheck className={`w-4 h-4 ${activeTab === 'SECURITY' ? 'text-teal-400 dark:text-teal-600' : 'text-slate-400'}`} />
-          <span>Platform Passkeys & Health</span>
-        </button>
-      </aside>
+      
 
       <div className="flex-1 min-w-0 w-full">
 
@@ -3716,6 +3691,7 @@ export const FounderDashboard: React.FC = () => {
         </div>
       )}
 
+      </div>
       </div>
       </div>
     </div>

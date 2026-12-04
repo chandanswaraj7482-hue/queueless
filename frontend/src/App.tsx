@@ -93,8 +93,10 @@ function Navigation() {
     location.pathname.startsWith('/reception') ||
     location.pathname === '/admin' ||
     location.pathname.startsWith('/admin') ||
+    location.pathname.endsWith('/admin') ||
     location.pathname === '/hospital-admin' ||
     location.pathname.startsWith('/hospital-admin') ||
+    location.pathname.endsWith('/hospital-admin') ||
     location.pathname === '/queueless-admin' ||
     location.pathname.startsWith('/queueless-admin') ||
     location.pathname === '/super-admin' ||

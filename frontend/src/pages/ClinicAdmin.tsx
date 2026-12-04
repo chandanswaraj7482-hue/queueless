@@ -133,9 +133,9 @@ export const ClinicAdmin: React.FC = () => {
   const [downloading, setDownloading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Add-Ons & Upgrades Hub State
+  // Add-Ons & Upgrades Hub State (Paid features default to false until Cashfree payment succeeds)
   const [addonWhiteLabelActive, setAddonWhiteLabelActive] = useState<boolean>(() => {
-    return localStorage.getItem('queueless_whitelabel_active_' + activeSlug) !== 'false';
+    return localStorage.getItem('queueless_branding_unlocked_' + activeSlug) === 'true';
   });
   const [addonLogoInput, setAddonLogoInput] = useState<string>(() => {
     return localStorage.getItem('queueless_clinic_logo_' + activeSlug) || '';
@@ -368,26 +368,74 @@ export const ClinicAdmin: React.FC = () => {
   const [activatingBranding, setActivatingBranding] = useState(false);
   const [brandingSuccessMsg, setBrandingSuccessMsg] = useState<string | null>(null);
 
+  const handleAddonCashfreeCheckout = async (
+    addonKey: string,
+    amountInr: number,
+    onPaid: () => Promise<void> | void
+  ) => {
+    try {
+      showToast(`💳 Opening Cashfree Checkout for ₹${amountInr.toLocaleString()}...`);
+      const orderRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/cashfree-create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hospitalName: clinic?.name || 'Hospital Facility',
+          adminEmail: (settings as any).adminEmail || 'admin@queueless.app',
+          phone: clinicPhone || '9876543210',
+          amount: amountInr,
+          planId: addonKey,
+          currency: 'INR',
+        }),
+      });
+      const orderJson = await orderRes.json();
+      if (orderJson.success && orderJson.data?.paymentSessionId && (window as any).Cashfree) {
+        const cashfree = (window as any).Cashfree({
+          mode: orderJson.data.environment === 'production' ? 'production' : 'sandbox',
+        });
+        const cfResult = await cashfree.checkout({
+          paymentSessionId: orderJson.data.paymentSessionId,
+          redirectTarget: '_modal',
+        });
+        if (cfResult?.error) {
+          showToast(`⚠️ Payment cancelled or failed: ${cfResult.error.message || 'Please try again.'}`);
+          return;
+        }
+        if (cfResult?.paymentDetails) {
+          await onPaid();
+          return;
+        }
+      } else {
+        showToast(`⚠️ ${orderJson.error || 'Could not initialize Cashfree checkout.'}`);
+      }
+    } catch {
+      showToast('⚠️ Payment gateway unavailable. Please try again.');
+    }
+  };
+
   const handleUnlockBranding = async () => {
     setActivatingBranding(true);
-    try {
-      if (clinic?.id) {
-        const nextSettings = { ...settings, whiteLabelPaid: true, hardwareAddon: true };
-        await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
-        });
-        setSettings(nextSettings);
+    await handleAddonCashfreeCheckout('WHITE_LABEL_SUITE', 2999, async () => {
+      try {
+        if (clinic?.id) {
+          const nextSettings = { ...settings, whiteLabelPaid: true, hardwareAddon: true };
+          await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
+          });
+          setSettings(nextSettings);
+        }
+      } catch {}
+      setHasCustomBrandingAddon(true);
+      setAddonWhiteLabelActive(true);
+      if (activeSlug) {
+        localStorage.setItem('queueless_branding_unlocked_' + activeSlug, 'true');
+        localStorage.setItem('queueless_whitelabel_active_' + activeSlug, 'true');
       }
-    } catch {}
-    setHasCustomBrandingAddon(true);
-    if (activeSlug) {
-      localStorage.setItem('queueless_branding_unlocked_' + activeSlug, 'true');
-    }
+      setBrandingSuccessMsg('🎉 White-Label Activated! "Powered by Queueless" branding has been removed from all patient screens.');
+      setTimeout(() => setBrandingSuccessMsg(null), 6000);
+    });
     setActivatingBranding(false);
-    setBrandingSuccessMsg('🎉 White-Label Activated! "Powered by Queueless" branding has been removed from all patient screens.');
-    setTimeout(() => setBrandingSuccessMsg(null), 6000);
   };
 
   // Queue & Cash Rules States
@@ -541,24 +589,64 @@ export const ClinicAdmin: React.FC = () => {
     fetchClinicData();
   }, []);
 
-  // Hospital Logo Upload Handler
+  // Hospital Logo Upload Handler (auto-compresses to <= 320px so DB & localStorage always succeed)
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 2 * 1024 * 1024) {
-      showToast('Logo file size must be less than 2MB');
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('Logo file size must be less than 5MB');
       return;
     }
 
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setClinicLogo(reader.result);
-        showToast('Hospital Logo loaded! Click "Save Profile Changes" to apply across all screens.');
+      const raw = reader.result;
+      if (typeof raw !== 'string') return;
+
+      // Keep small SVGs as-is; compress raster images (PNG/JPEG/WebP) to crisp <=320px
+      if (file.type === 'image/svg+xml' && raw.length < 60000) {
+        setClinicLogo(raw);
+        if (activeSlug) {
+          try { localStorage.setItem('queueless_clinic_logo_' + activeSlug, raw); } catch {}
+        }
+        showToast('✅ Hospital Logo loaded! Click "Save Profile Changes" to save.');
+        return;
       }
+
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 320;
+        let w = img.width || maxDim;
+        let h = img.height || maxDim;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL('image/png');
+          setClinicLogo(compressed);
+          if (activeSlug) {
+            try { localStorage.setItem('queueless_clinic_logo_' + activeSlug, compressed); } catch {}
+          }
+          showToast('✅ Hospital Logo loaded! Click "Save Profile Changes" to save.');
+        } else {
+          setClinicLogo(raw);
+        }
+      };
+      img.onerror = () => {
+        setClinicLogo(raw);
+      };
+      img.src = raw;
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   // Preset Logo Selection
@@ -3320,10 +3408,12 @@ export const ClinicAdmin: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  if (!hasCustomBrandingAddon && !addonWhiteLabelActive) {
+                    handleUnlockBranding();
+                    return;
+                  }
                   try {
                     localStorage.setItem('queueless_clinic_logo_' + activeSlug, addonLogoInput.trim());
-                    localStorage.setItem('queueless_whitelabel_active_' + activeSlug, 'true');
-                    setAddonWhiteLabelActive(true);
                     if (clinic) {
                       setClinic({ ...clinic, logoUrl: addonLogoInput.trim() });
                     }
@@ -3336,7 +3426,11 @@ export const ClinicAdmin: React.FC = () => {
                 className="w-full py-3 px-4 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-2"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Save & Apply White-Label Branding</span>
+                <span>
+                  {hasCustomBrandingAddon || addonWhiteLabelActive
+                    ? 'Save & Apply White-Label Branding'
+                    : 'Pay ₹2,999/mo & Unlock White-Label'}
+                </span>
               </button>
             </div>
 
@@ -3355,11 +3449,16 @@ export const ClinicAdmin: React.FC = () => {
                 <div>
                   <span className="text-[10px] font-black text-emerald-600 uppercase tracking-wider">Patient Communications</span>
                   <h3 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">WhatsApp Alerts & Rx</h3>
-                  <div className="text-xs font-black text-slate-700 dark:text-slate-300 font-mono mt-0.5">
-                    ₹1,499<span className="text-[10px] font-normal text-slate-400 font-sans">/mo ($19/mo)</span>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                      ✓ 1-Click wa.me Free
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 font-mono">
+                      Auto-Send API: ₹1,499/mo <span className="text-[10px] font-normal text-slate-400 font-sans">($19/mo)</span>
+                    </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    Live token countdown updates, doctor calling notifications, and 1-tap digital Rx PDFs delivered directly to patient WhatsApp.
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+                    Manual 1-click WhatsApp share &amp; Rx links are <strong>100% Free</strong>. Upgrade to Automatic WhatsApp API (₹1,499/mo) for hands-free background auto-send.
                   </p>
                 </div>
 
@@ -3367,14 +3466,14 @@ export const ClinicAdmin: React.FC = () => {
                 <div className="p-4 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 space-y-2.5 text-left">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-black text-emerald-900 dark:text-emerald-200 uppercase tracking-wider">
-                      Hospital WhatsApp API Key
+                      WhatsApp Mode &amp; Auto-Send API
                     </span>
                     <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
                       settings.whatsappApiKey
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        : 'bg-emerald-100 text-emerald-800'
                     }`}>
-                      {settings.whatsappApiKey ? '● API Connected' : '1-Click wa.me Mode'}
+                      {settings.whatsappApiKey ? '● Auto-Send Paid Active' : '✓ Free 1-Click wa.me'}
                     </span>
                   </div>
 
@@ -3384,10 +3483,10 @@ export const ClinicAdmin: React.FC = () => {
                     onChange={(e) => setSettings({ ...settings, whatsappProvider: e.target.value as any })}
                     className="w-full px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   >
-                    <option value="WA_ME">1-Click wa.me Share (No API Key Needed)</option>
-                    <option value="META_CLOUD">Meta WhatsApp Cloud API</option>
-                    <option value="INTERAKT">Interakt WhatsApp Business API</option>
-                    <option value="AISENSY">AiSensy WhatsApp API</option>
+                    <option value="WA_ME">1-Click wa.me Share (Free Forever)</option>
+                    <option value="META_CLOUD">Automatic Send: Meta Cloud API (₹1,499/mo)</option>
+                    <option value="INTERAKT">Automatic Send: Interakt API (₹1,499/mo)</option>
+                    <option value="AISENSY">Automatic Send: AiSensy API (₹1,499/mo)</option>
                   </select>
 
                   {settings.whatsappProvider && settings.whatsappProvider !== 'WA_ME' && (
@@ -3410,10 +3509,29 @@ export const ClinicAdmin: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        onClick={handleSaveSettings}
+                        onClick={() => {
+                          if (!(settings as any).whatsappAutoSendPaid) {
+                            handleAddonCashfreeCheckout('WHATSAPP_AUTO_SEND', 1499, async () => {
+                              const nextSettings = { ...settings, whatsappAutoSendPaid: true };
+                              setSettings(nextSettings);
+                              if (clinic?.id) {
+                                await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
+                                  method: 'PUT',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
+                                }).catch(() => {});
+                              }
+                              showToast('🎉 WhatsApp Auto-Send API unlocked & credentials saved!');
+                            });
+                            return;
+                          }
+                          handleSaveSettings();
+                        }}
                         className="w-full py-2 px-3 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700 text-white text-[11px] font-black transition-all cursor-pointer"
                       >
-                        Save WhatsApp API Credentials
+                        {(settings as any).whatsappAutoSendPaid
+                          ? 'Save WhatsApp API Credentials'
+                          : 'Pay ₹1,499/mo & Activate Auto-Send'}
                       </button>
                     </div>
                   )}
@@ -3517,24 +3635,26 @@ export const ClinicAdmin: React.FC = () => {
                 {/* Refill Pack Buttons */}
                 <div className="space-y-2">
                   {[
-                    { label: '+5,000 Tokens Pack', price: '₹3,999 ($49)', amount: 5000 },
-                    { label: '+15,000 Surge Pack (Popular)', price: '₹9,999 ($129)', amount: 15000, highlight: true },
-                    { label: '+50,000 Hospital Pack', price: '₹24,999 ($299)', amount: 50000 },
+                    { label: '+5,000 Tokens Pack', price: '₹3,999 ($49)', priceInr: 3999, amount: 5000 },
+                    { label: '+15,000 Surge Pack (Popular)', price: '₹9,999 ($129)', priceInr: 9999, amount: 15000, highlight: true },
+                    { label: '+50,000 Hospital Pack', price: '₹24,999 ($299)', priceInr: 24999, amount: 50000 },
                   ].map((pack) => (
                     <button
                       key={pack.amount}
                       type="button"
                       onClick={() => {
-                        const nextCredits = addonTokenCredits + pack.amount;
-                        const nextMax = addonTokenMax + pack.amount;
-                        setAddonTokenCredits(nextCredits);
-                        setAddonTokenMax(nextMax);
-                        try {
-                          localStorage.setItem('queueless_tokens_' + activeSlug, String(nextCredits));
-                          localStorage.setItem('queueless_tokens_max_' + activeSlug, String(nextMax));
-                        } catch (e) {}
-                        playClinicChime();
-                        showToast(`🎉 Added ${pack.amount.toLocaleString()} Surge Tokens to your clinic quota!`);
+                        handleAddonCashfreeCheckout(`SURGE_PACK_${pack.amount}`, pack.priceInr, () => {
+                          const nextCredits = addonTokenCredits + pack.amount;
+                          const nextMax = addonTokenMax + pack.amount;
+                          setAddonTokenCredits(nextCredits);
+                          setAddonTokenMax(nextMax);
+                          try {
+                            localStorage.setItem('queueless_tokens_' + activeSlug, String(nextCredits));
+                            localStorage.setItem('queueless_tokens_max_' + activeSlug, String(nextMax));
+                          } catch (e) {}
+                          playClinicChime();
+                          showToast(`🎉 Payment confirmed! Added ${pack.amount.toLocaleString()} Surge Tokens to your clinic quota!`);
+                        });
                       }}
                       className={`w-full py-2 px-3 text-xs font-bold rounded-xl border transition-all flex items-center justify-between cursor-pointer active:scale-95 ${
                         pack.highlight

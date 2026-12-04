@@ -368,17 +368,26 @@ export const ClinicAdmin: React.FC = () => {
   const [activatingBranding, setActivatingBranding] = useState(false);
   const [brandingSuccessMsg, setBrandingSuccessMsg] = useState<string | null>(null);
 
-  const handleUnlockBranding = () => {
+  const handleUnlockBranding = async () => {
     setActivatingBranding(true);
-    setTimeout(() => {
-      setHasCustomBrandingAddon(true);
-      if (activeSlug) {
-        localStorage.setItem('queueless_branding_unlocked_' + activeSlug, 'true');
+    try {
+      if (clinic?.id) {
+        const nextSettings = { ...settings, whiteLabelPaid: true, hardwareAddon: true };
+        await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
+        });
+        setSettings(nextSettings);
       }
-      setActivatingBranding(false);
-      setBrandingSuccessMsg('🎉 Custom Hospital Branding Add-On Activated! You can now upload and display your official hospital logo.');
-      setTimeout(() => setBrandingSuccessMsg(null), 6000);
-    }, 800);
+    } catch {}
+    setHasCustomBrandingAddon(true);
+    if (activeSlug) {
+      localStorage.setItem('queueless_branding_unlocked_' + activeSlug, 'true');
+    }
+    setActivatingBranding(false);
+    setBrandingSuccessMsg('🎉 White-Label Activated! "Powered by Queueless" branding has been removed from all patient screens.');
+    setTimeout(() => setBrandingSuccessMsg(null), 6000);
   };
 
   // Queue & Cash Rules States
@@ -461,14 +470,19 @@ export const ClinicAdmin: React.FC = () => {
         setOpeningHours(cData.data.openingHours || customHours);
         setClinicLogo(customLogo || cData.data.logoUrl || '');
         setFollowUpDays(cData.data.followUpDays || customFollowUp);
-        const brandingUnlocked = localStorage.getItem('queueless_branding_unlocked_' + activeSlug) === 'true' || !!cData.data?.isWhiteLabel || !!customLogo;
-        setHasCustomBrandingAddon(brandingUnlocked);
+        let parsedSettings: any = {};
         if (cData.data.settings) {
           try {
-            const parsed = typeof cData.data.settings === 'string' ? JSON.parse(cData.data.settings) : cData.data.settings;
-            setSettings((prev) => ({ ...prev, ...parsed }));
+            parsedSettings = typeof cData.data.settings === 'string' ? JSON.parse(cData.data.settings) : cData.data.settings;
+            setSettings((prev) => ({ ...prev, ...parsedSettings }));
           } catch (e) {}
         }
+        const brandingUnlocked =
+          localStorage.getItem('queueless_branding_unlocked_' + activeSlug) === 'true' ||
+          !!cData.data?.isWhiteLabel ||
+          !!parsedSettings?.whiteLabelPaid ||
+          !!parsedSettings?.hardwareAddon;
+        setHasCustomBrandingAddon(brandingUnlocked);
 
         const activeId = cData.data.id;
         const sRes = await fetch(`${API_BASE_URL}/api/v1/reports/clinics/${activeId}/summary`);
@@ -1872,17 +1886,23 @@ export const ClinicAdmin: React.FC = () => {
                     This logo appears on your entrance standees, patient mobile check-in screen, TV kiosk banner, and digital Rx letterhead.
                   </p>
                 </div>
-                {hasCustomBrandingAddon ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] font-black rounded-full border border-emerald-300">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Custom Branding Active</span>
+                    <span>Free Hospital Logo Enabled</span>
                   </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-800 text-[10px] font-black rounded-full border border-amber-300">
-                    <Lock className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Paid Add-On Required</span>
-                  </span>
-                )}
+                  {hasCustomBrandingAddon ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-100 text-indigo-800 text-[10px] font-black rounded-full border border-indigo-300">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>White-Label Active (Queueless Logo Removed)</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-800 text-[10px] font-black rounded-full border border-amber-300">
+                      <Lock className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Powered by Queueless Visible</span>
+                    </span>
+                  )}
+                </div>
               </div>
 
               {brandingSuccessMsg && (
@@ -1892,7 +1912,7 @@ export const ClinicAdmin: React.FC = () => {
                 </div>
               )}
 
-              {/* Locked State Paywall Banner if Add-on is not purchased */}
+              {/* Paid White-Label Upsell: Remove "Powered by Queueless" Logo */}
               {!hasCustomBrandingAddon ? (
                 <div className="p-4 bg-gradient-to-br from-amber-50 via-orange-50 to-indigo-50 border border-amber-200 rounded-2xl space-y-3">
                   <div className="flex items-start gap-3">
@@ -1901,23 +1921,22 @@ export const ClinicAdmin: React.FC = () => {
                     </div>
                     <div>
                       <h4 className="font-black text-slate-900 dark:text-white text-xs">
-                        Custom Hospital Logo & White-Labeling (Separate Add-On Required)
+                        Remove &quot;Powered by Queueless&quot; Branding (Paid White-Label Add-On)
                       </h4>
                       <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                        By default, your OPD passes, TV kiosks, and print standees show the verified <strong>Queueless Healthcare OS Emblem</strong>. 
-                        If your hospital wants to upload and display its own official logo, custom brand colors, and remove Queueless branding, a separate add-on payout is required.
+                        Uploading and showing your <strong>Hospital Logo</strong> on patient screens is <strong>100% Free</strong>. However, the <strong>Powered by Queueless</strong> logo remains visible on patient passes &amp; check-in screens. Pay once/monthly to remove Queueless branding completely.
                       </p>
                     </div>
                   </div>
 
                   <div className="p-3 bg-white/95 rounded-xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                     <div>
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">Add-On Pricing</span>
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">White-Label Add-On</span>
                       <strong className="text-base font-black text-slate-900 dark:text-white">
                         ₹2,999 / mo <span className="text-xs font-normal text-slate-500 dark:text-slate-400">($29/mo)</span>
                       </strong>
                       <span className="text-[10px] text-emerald-700 font-bold block mt-0.5">
-                        ✓ Included free in Enterprise & White-Label Tier
+                        ✓ Included free in Enterprise Tier
                       </span>
                     </div>
                     <button
@@ -1927,14 +1946,14 @@ export const ClinicAdmin: React.FC = () => {
                       className="px-4 py-2.5 bg-gradient-to-r from-amber-600 to-indigo-600 hover:from-amber-700 hover:to-indigo-700 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-                      <span>{activatingBranding ? 'Processing Payout...' : 'Pay & Unlock Custom Hospital Logo'}</span>
+                      <span>{activatingBranding ? 'Activating...' : 'Pay & Remove Queueless Logo'}</span>
                     </button>
                   </div>
                 </div>
               ) : null}
 
-              {/* Upload Controls — Active when Add-on is Unlocked */}
-              <div className={`flex flex-col sm:flex-row items-center gap-5 ${!hasCustomBrandingAddon ? 'opacity-40 pointer-events-none filter grayscale' : ''}`}>
+              {/* Upload Controls — Always Free for Hospital Logo */}
+              <div className="flex flex-col sm:flex-row items-center gap-5">
                 {/* Logo Preview */}
                 <div className="relative group shrink-0">
                   <div className="w-24 h-24 rounded-2xl bg-white dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 p-1 flex items-center justify-center overflow-hidden shadow-inner">
@@ -3175,11 +3194,13 @@ export const ClinicAdmin: React.FC = () => {
                 </div>
               </div>
 
-              {/* Platform Provider Footer (Powered by Queueless) */}
-              <div className="mt-8 pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-400 font-medium">
-                <img src="/logo.png" alt="Queueless" className="w-4 h-4 rounded-md object-cover shadow-xs" />
-                <span>Powered by Queueless • Smart Clinic OS</span>
-              </div>
+              {/* Platform Provider Footer (Powered by Queueless — hidden only when White-Label Paid) */}
+              {!hasCustomBrandingAddon && (
+                <div className="mt-8 pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-400 font-medium">
+                  <img src="/logo.png" alt="Queueless" className="w-4 h-4 rounded-md object-cover shadow-xs" />
+                  <span>Powered by Queueless • Smart Clinic OS</span>
+                </div>
+              )}
             </div>
           </div>
         </div>

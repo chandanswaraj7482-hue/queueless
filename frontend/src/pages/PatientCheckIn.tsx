@@ -2042,11 +2042,20 @@ export const PatientCheckIn: React.FC = () => {
         document.body
       )}
 
-      {/* Powered by Queueless Footer */}
-      <div className="mt-8 pt-4 text-center flex items-center justify-center gap-2 text-xs text-slate-400 font-medium">
-        <img src="/logo.png" alt="Queueless" className="w-4 h-4 rounded-md object-cover shadow-xs" />
-        <span>Powered by Queueless Clinic OS • Zero-Wait Healthcare</span>
-      </div>
+      {/* Powered by Queueless Footer (hidden only if White-Label Paid) */}
+      {(() => {
+        try {
+          const s = typeof (clinic as any)?.settings === 'string' ? JSON.parse((clinic as any).settings) : (clinic as any)?.settings;
+          const wl = !!(s?.whiteLabelPaid || s?.hardwareAddon || s?.isWhiteLabel || localStorage.getItem('queueless_branding_unlocked_' + (clinic?.slug || clinicSlug)) === 'true');
+          if (wl) return null;
+        } catch {}
+        return (
+          <div className="mt-8 pt-4 text-center flex items-center justify-center gap-2 text-xs text-slate-400 font-medium">
+            <img src="/logo.png" alt="Queueless" className="w-4 h-4 rounded-md object-cover shadow-xs" />
+            <span>Powered by Queueless Clinic OS • Zero-Wait Healthcare</span>
+          </div>
+        );
+      })()}
     </div>
   );
 };

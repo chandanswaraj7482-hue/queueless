@@ -1476,11 +1476,13 @@ export const PatientStatus: React.FC = () => {
                 </div>
               </div>
 
-              {/* Powered by Queueless Footer */}
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[10px] text-slate-400 font-semibold">
-                <img src="/logo.png" alt="Queueless" className="w-3.5 h-3.5 rounded object-cover shadow-2xs" />
-                <span>Powered by Queueless • Zero-Wait Healthcare Operating System</span>
-              </div>
+              {/* Powered by Queueless Footer (hidden only when White-Label Paid) */}
+              {localStorage.getItem('queueless_branding_unlocked_' + ((data as any)?.clinicSlug || '')) !== 'true' && (
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[10px] text-slate-400 font-semibold">
+                  <img src="/logo.png" alt="Queueless" className="w-3.5 h-3.5 rounded object-cover shadow-2xs" />
+                  <span>Powered by Queueless • Zero-Wait Healthcare Operating System</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2401,10 +2403,12 @@ export const PatientStatus: React.FC = () => {
               </button>
             </div>
 
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-400 font-semibold">
-              <img src="/logo.png" alt="Queueless" className="w-4 h-4 rounded-md object-cover shadow-xs" />
-              <span>Powered by Queueless • Smart Clinic OS</span>
-            </div>
+            {localStorage.getItem('queueless_branding_unlocked_' + ((data as any)?.clinicSlug || '')) !== 'true' && (
+              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-400 font-semibold">
+                <img src="/logo.png" alt="Queueless" className="w-4 h-4 rounded-md object-cover shadow-xs" />
+                <span>Powered by Queueless • Smart Clinic OS</span>
+              </div>
+            )}
           </div>
         </div>
       )}

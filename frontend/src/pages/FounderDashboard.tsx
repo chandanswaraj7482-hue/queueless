@@ -1082,7 +1082,9 @@ export const FounderDashboard: React.FC = () => {
       </div>
 
       {/* Founder Tab Navigation */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+      {/* Left Sidebar + Main Content Workspace */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+      <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm flex flex-row lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible scrollbar-none">
         <button
           onClick={() => setActiveTab('CLINICS')}
           className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
@@ -1178,7 +1180,9 @@ export const FounderDashboard: React.FC = () => {
           <ShieldCheck className={`w-4 h-4 ${activeTab === 'SECURITY' ? 'text-teal-400 dark:text-teal-600' : 'text-slate-400'}`} />
           <span>Platform Passkeys & Health</span>
         </button>
-      </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 w-full">
 
       {/* ============================================================== */}
       {/* TAB: STAFF & CLINIC LOGINS AUDIT (FOUNDER LOGINS TRACKER)       */}
@@ -3712,7 +3716,8 @@ export const FounderDashboard: React.FC = () => {
         </div>
       )}
 
-
+      </div>
+      </div>
     </div>
   );
 };

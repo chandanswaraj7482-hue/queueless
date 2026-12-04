@@ -1321,7 +1321,9 @@ export const ClinicAdmin: React.FC = () => {
       </div>
 
       {/* Navigation Tabs (Hidden on Print) with Native Horizontal Momentum Scroll on Mobile */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 mb-6 overflow-x-auto pb-1.5 scrollbar-none print:hidden -mx-4 px-4 sm:mx-0 sm:px-0">
+      {/* Left Sidebar + Main Content Workspace */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+      <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm flex flex-row lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible scrollbar-none print:hidden">
         <button
           onClick={() => setActiveTab('OVERVIEW')}
           className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer shrink-0 ${
@@ -1446,9 +1448,11 @@ export const ClinicAdmin: React.FC = () => {
         >
           <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
           <span>Add-Ons & Upgrades</span>
-          <span className="text-[9px] bg-gradient-to-r from-amber-500 to-orange-500 text-white px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider">MODULAR</span>
+          <span className="text-[9px] bg-gradient-to-r from-amber-500 to-orange-500 text-white px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider ml-auto">MODULAR</span>
         </button>
-      </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 w-full">
 
       {/* TAB 1: BUSINESS OVERVIEW */}
       {activeTab === 'OVERVIEW' && (
@@ -3903,6 +3907,8 @@ export const ClinicAdmin: React.FC = () => {
         </div>,
         document.body
       )}
+      </div>
+      </div>
     </div>
   );
 };

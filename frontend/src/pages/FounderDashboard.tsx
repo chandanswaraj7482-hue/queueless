@@ -51,6 +51,7 @@ import {
   Radio,
   Crown,
   FileDown,
+  Tag,
 } from 'lucide-react';
 import { playClinicChime } from '../utils/audio';
 
@@ -311,7 +312,85 @@ const DEFAULT_FOUNDER_DATA: FounderData = {
 export const FounderDashboard: React.FC = () => {
   const [data, setData] = useState<FounderData | null>(DEFAULT_FOUNDER_DATA);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'CLINICS' | 'LOGINS' | 'REVIEWS' | 'MAP' | 'DOCTORS' | 'PITCH' | 'SECURITY'>('CLINICS');
+  const [activeTab, setActiveTab] = useState<'CLINICS' | 'LOGINS' | 'REVIEWS' | 'MAP' | 'DOCTORS' | 'COUPONS' | 'PITCH' | 'SECURITY'>('CLINICS');
+  const [coupons, setCoupons] = useState<any[]>([]);
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponType, setNewCouponType] = useState<'PERCENT' | 'FLAT'>('PERCENT');
+  const [newCouponValue, setNewCouponValue] = useState('50');
+  const [newCouponMaxUses, setNewCouponMaxUses] = useState('');
+  const [newCouponExpiry, setNewCouponExpiry] = useState('');
+  const [couponSaving, setCouponSaving] = useState(false);
+
+  const fetchCoupons = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/coupons`);
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) setCoupons(json.data);
+    } catch {}
+  };
+
+  useEffect(() => {
+    fetchCoupons();
+  }, []);
+
+  const handleCreateCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCouponCode.trim() || !newCouponValue) return;
+    setCouponSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/coupons`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: newCouponCode.trim().toUpperCase(),
+          discountType: newCouponType,
+          discountValue: Number(newCouponValue),
+          maxUses: newCouponMaxUses ? Number(newCouponMaxUses) : null,
+          expiresAt: newCouponExpiry || null,
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setNewCouponCode('');
+        setNewCouponMaxUses('');
+        setNewCouponExpiry('');
+        setToastMessage(`✅ Coupon ${json.data.code} created & active!`);
+        fetchCoupons();
+      } else {
+        setToastMessage(`⚠️ ${json.error || 'Could not create coupon'}`);
+      }
+    } catch {
+      setToastMessage('⚠️ Network error creating coupon');
+    } finally {
+      setCouponSaving(false);
+    }
+  };
+
+  const handleToggleCoupon = async (code: string, currentActive: boolean) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/coupons/${encodeURIComponent(code)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !currentActive }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        fetchCoupons();
+        setToastMessage(`Coupon ${code} ${!currentActive ? 'activated' : 'paused'}.`);
+      }
+    } catch {}
+  };
+
+  const handleDeleteCoupon = async (code: string) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/coupons/${encodeURIComponent(code)}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (json.success) {
+        fetchCoupons();
+        setToastMessage(`Coupon ${code} deleted.`);
+      }
+    } catch {}
+  };
   const [clinicsWithDoctors, setClinicsWithDoctors] = useState<any[]>([]);
   const [selectedStarFilter, setSelectedStarFilter] = useState<number | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1074,6 +1153,18 @@ export const FounderDashboard: React.FC = () => {
         >
           <Award className={`w-4 h-4 ${activeTab === 'PITCH' ? 'text-emerald-400 dark:text-emerald-600' : 'text-slate-400'}`} />
           <span>Pitch Deck & ROI Simulator</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('COUPONS')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer ${
+            activeTab === 'COUPONS'
+              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-md'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Tag className={`w-4 h-4 ${activeTab === 'COUPONS' ? 'text-emerald-400 dark:text-emerald-600' : 'text-slate-400'}`} />
+          <span>🎟️ Coupon Codes ({coupons.length})</span>
         </button>
 
         <button
@@ -2482,6 +2573,129 @@ export const FounderDashboard: React.FC = () => {
               <div className="text-4xl font-black text-indigo-600 my-1">2.4x</div>
               <span className="text-xs text-slate-500 font-medium">Higher 15-day returning patient rate</span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* TAB: COUPON CODES MANAGEMENT                                   */}
+      {/* ============================================================== */}
+      {activeTab === 'COUPONS' && (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">Create & Manage Promo Coupon Codes</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Any active coupon code created here is instantly valid on the Hospital Signup / Plan Checkout page.</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateCoupon} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Coupon Code</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="LAUNCH50"
+                  value={newCouponCode}
+                  onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-black tracking-wider uppercase text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Discount Type</label>
+                <select
+                  value={newCouponType}
+                  onChange={(e) => setNewCouponType(e.target.value as 'PERCENT' | 'FLAT')}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white"
+                >
+                  <option value="PERCENT">Percentage (%)</option>
+                  <option value="FLAT">Flat Amount (₹ / $)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Value</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={newCouponValue}
+                  onChange={(e) => setNewCouponValue(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Max Uses (Optional)</label>
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Unlimited"
+                  value={newCouponMaxUses}
+                  onChange={(e) => setNewCouponMaxUses(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Expiry Date (Optional)</label>
+                <input
+                  type="date"
+                  value={newCouponExpiry}
+                  onChange={(e) => setNewCouponExpiry(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={couponSaving}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-all cursor-pointer disabled:opacity-50"
+              >
+                {couponSaving ? 'Saving...' : '+ Create Coupon'}
+              </button>
+            </form>
+
+            {coupons.length === 0 ? (
+              <div className="p-8 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                No coupons created yet. Create your first coupon code above (e.g. <span className="font-mono font-bold">LAUNCH50</span>).
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {coupons.map((c) => (
+                  <div key={c.code} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-col justify-between gap-3">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-xs font-black tracking-wider">
+                          {c.code}
+                        </div>
+                        <div className="mt-2 text-sm font-black text-emerald-600 dark:text-emerald-400">
+                          {c.discountType === 'PERCENT' ? `${c.discountValue}% OFF` : `${c.discountValue} FLAT OFF`}
+                        </div>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${c.active ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                        {c.active ? 'Active' : 'Paused'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 flex items-center justify-between">
+                      <span>Used: <strong>{c.usedCount || 0}</strong>{c.maxUses ? ` / ${c.maxUses}` : ' (Unlimited)'}</span>
+                      {c.expiresAt && <span>Exp: {new Date(c.expiresAt).toLocaleDateString()}</span>}
+                    </div>
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                      <button
+                        onClick={() => handleToggleCoupon(c.code, c.active)}
+                        className="flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-100 cursor-pointer"
+                      >
+                        {c.active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCoupon(c.code)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-bold hover:bg-rose-100 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

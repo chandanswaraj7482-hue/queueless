@@ -125,6 +125,7 @@ clinicRouter.post('/subscribe', async (req, res) => {
       currency,
       hardwareAddon,
       totalAmount,
+      couponCode,
       paymentMethod,
       initialDoctorName,
       initialDoctorSpecialty,
@@ -163,6 +164,28 @@ clinicRouter.post('/subscribe', async (req, res) => {
     const initialTokens = normalizedPlanId === 'STARTER' ? 1500 : normalizedPlanId === 'ENTERPRISE' ? 50000 : 10000;
     const doctorsLimit = normalizedPlanId === 'STARTER' ? 3 : normalizedPlanId === 'ENTERPRISE' ? 999 : 12;
 
+    let finalTotalAmount = Number(totalAmount) || 0;
+    let appliedCouponInfo: { code: string; discountAmount: number } | null = null;
+    if (couponCode && typeof couponCode === 'string') {
+      const coupons = await getPlatformCoupons();
+      const cleanCode = couponCode.trim().toUpperCase();
+      const idx = coupons.findIndex((c: any) => c.code === cleanCode);
+      if (idx !== -1) {
+        const c = coupons[idx];
+        const notExpired = !c.expiresAt || new Date(c.expiresAt) > new Date();
+        const underLimit = !c.maxUses || (c.usedCount || 0) < Number(c.maxUses);
+        if (c.active && notExpired && underLimit) {
+          const disc = c.discountType === 'PERCENT'
+            ? Math.round((finalTotalAmount * Number(c.discountValue)) / 100)
+            : Math.min(finalTotalAmount, Number(c.discountValue));
+          finalTotalAmount = Math.max(0, finalTotalAmount - disc);
+          appliedCouponInfo = { code: cleanCode, discountAmount: disc };
+          coupons[idx].usedCount = (c.usedCount || 0) + 1;
+          await savePlatformCoupons(coupons);
+        }
+      }
+    }
+
     const subscriptionData = {
       planId: normalizedPlanId,
       planName: planName || (normalizedPlanId === 'STARTER' ? 'Starter Clinic' : normalizedPlanId === 'ENTERPRISE' ? 'Enterprise Hospital License' : 'Growth Super OPD'),
@@ -170,7 +193,9 @@ clinicRouter.post('/subscribe', async (req, res) => {
       billingCycle: billingCycle || 'MONTHLY',
       currency: currency || 'INR',
       hardwareAddon: !!hardwareAddon,
-      totalAmount: totalAmount || 0,
+      totalAmount: finalTotalAmount,
+      couponCode: appliedCouponInfo?.code || null,
+      couponDiscount: appliedCouponInfo?.discountAmount || 0,
       paymentMethod: paymentMethod || 'CASHFREE',
       paymentStatus: 'TRIAL_AUTOPAY_AUTHORIZED',
       chargedToday: 0,
@@ -179,7 +204,7 @@ clinicRouter.post('/subscribe', async (req, res) => {
       trialStartedAt: new Date().toISOString(),
       trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
       firstDebitDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
-      firstDebitAmount: totalAmount || 0,
+      firstDebitAmount: finalTotalAmount,
       autopay: true,
       autopayStatus: 'ACTIVE',
       autopayMandateProvider: (paymentMethod === 'DODOPAYMENTS' || currency !== 'INR') ? 'DODO_PAYMENTS_RECURRING' : 'CASHFREE_UPI_AUTOPAY',
@@ -1070,6 +1095,173 @@ clinicRouter.post('/google-login', async (req, res) => {
           slug: clinic.slug,
           address: clinic.address,
         },
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+// ==========================================
+// 14. Platform Coupon Code Management (Founder Admin + Signup Validation)
+// ==========================================
+async function getPlatformCoupons(): Promise<any[]> {
+  try {
+    const record = await prisma.auditLog.findFirst({
+      where: { entityType: 'PLATFORM_COUPONS', entityId: 'GLOBAL' },
+      orderBy: { timestamp: 'desc' },
+    });
+    if (record?.metadata) {
+      return JSON.parse(record.metadata);
+    }
+  } catch (err) {
+    console.warn('getPlatformCoupons warning:', err);
+  }
+  return [];
+}
+
+async function savePlatformCoupons(coupons: any[]) {
+  let tenant = await prisma.tenant.findFirst();
+  if (!tenant) {
+    tenant = await prisma.tenant.create({
+      data: { name: 'Queueless Platform Network', slug: 'queueless-platform' },
+    });
+  }
+  const existing = await prisma.auditLog.findFirst({
+    where: { entityType: 'PLATFORM_COUPONS', entityId: 'GLOBAL' },
+  });
+  if (existing) {
+    await prisma.auditLog.update({
+      where: { id: existing.id },
+      data: { metadata: JSON.stringify(coupons), timestamp: new Date() },
+    });
+  } else {
+    await prisma.auditLog.create({
+      data: {
+        tenantId: tenant.id,
+        action: 'COUPONS_UPDATED',
+        entityType: 'PLATFORM_COUPONS',
+        entityId: 'GLOBAL',
+        metadata: JSON.stringify(coupons),
+      },
+    });
+  }
+}
+
+clinicRouter.get('/coupons', async (_req, res) => {
+  try {
+    const coupons = await getPlatformCoupons();
+    res.json({ success: true, data: coupons });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+clinicRouter.post('/coupons', async (req, res) => {
+  try {
+    const { code, discountType, discountValue, maxUses, expiresAt } = req.body;
+    const cleanCode = (code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!cleanCode) {
+      return res.status(400).json({ success: false, error: 'Valid coupon code is required (e.g. LAUNCH50).' });
+    }
+    const val = Number(discountValue);
+    if (!val || val <= 0) {
+      return res.status(400).json({ success: false, error: 'Discount value must be greater than 0.' });
+    }
+    const type = discountType === 'FLAT' ? 'FLAT' : 'PERCENT';
+    if (type === 'PERCENT' && val > 100) {
+      return res.status(400).json({ success: false, error: 'Percentage discount cannot exceed 100%.' });
+    }
+
+    const coupons = await getPlatformCoupons();
+    if (coupons.some((c: any) => c.code === cleanCode)) {
+      return res.status(400).json({ success: false, error: `Coupon "${cleanCode}" already exists.` });
+    }
+
+    const newCoupon = {
+      code: cleanCode,
+      discountType: type,
+      discountValue: val,
+      maxUses: maxUses ? Number(maxUses) : null,
+      usedCount: 0,
+      expiresAt: expiresAt || null,
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    coupons.unshift(newCoupon);
+    await savePlatformCoupons(coupons);
+    res.status(201).json({ success: true, data: newCoupon });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+clinicRouter.patch('/coupons/:code', async (req, res) => {
+  try {
+    const cleanCode = req.params.code.trim().toUpperCase();
+    const coupons = await getPlatformCoupons();
+    const idx = coupons.findIndex((c: any) => c.code === cleanCode);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: 'Coupon not found.' });
+    }
+    if (typeof req.body.active === 'boolean') {
+      coupons[idx].active = req.body.active;
+    }
+    await savePlatformCoupons(coupons);
+    res.json({ success: true, data: coupons[idx] });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+clinicRouter.delete('/coupons/:code', async (req, res) => {
+  try {
+    const cleanCode = req.params.code.trim().toUpperCase();
+    const coupons = await getPlatformCoupons();
+    const filtered = coupons.filter((c: any) => c.code !== cleanCode);
+    await savePlatformCoupons(filtered);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+clinicRouter.post('/coupons/validate', async (req, res) => {
+  try {
+    const { code, amount } = req.body;
+    const cleanCode = (code || '').trim().toUpperCase();
+    if (!cleanCode) {
+      return res.status(400).json({ success: false, error: 'Please enter a coupon code.' });
+    }
+    const coupons = await getPlatformCoupons();
+    const c = coupons.find((item: any) => item.code === cleanCode);
+    if (!c) {
+      return res.status(404).json({ success: false, error: 'Invalid coupon code.' });
+    }
+    if (!c.active) {
+      return res.status(400).json({ success: false, error: 'This coupon code is currently paused.' });
+    }
+    if (c.expiresAt && new Date(c.expiresAt) <= new Date()) {
+      return res.status(400).json({ success: false, error: 'This coupon code has expired.' });
+    }
+    if (c.maxUses && (c.usedCount || 0) >= Number(c.maxUses)) {
+      return res.status(400).json({ success: false, error: 'This coupon code has reached its usage limit.' });
+    }
+
+    const baseAmount = Number(amount) || 0;
+    const discountAmount = c.discountType === 'PERCENT'
+      ? Math.round((baseAmount * Number(c.discountValue)) / 100)
+      : Math.min(baseAmount, Number(c.discountValue));
+    const finalAmount = Math.max(0, baseAmount - discountAmount);
+
+    res.json({
+      success: true,
+      data: {
+        code: c.code,
+        discountType: c.discountType,
+        discountValue: c.discountValue,
+        discountAmount,
+        finalAmount,
       },
     });
   } catch (error) {

@@ -196,7 +196,45 @@ export const HospitalOnboarding: React.FC = () => {
   const whiteLabelCost = hardwareAddon ? (selectedCurrency.code === 'INR' ? 2999 : 29) : 0;
   const whatsappCost = whatsappAddon ? (selectedCurrency.code === 'INR' ? 1499 : 19) : 0;
   const surgeCost = tokenSurgeAddon ? (selectedCurrency.code === 'INR' ? 3999 : 49) : 0;
-  const totalAmount = planRate + whiteLabelCost + whatsappCost + surgeCost;
+  const rawTotalAmount = planRate + whiteLabelCost + whatsappCost + surgeCost;
+
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountType: string; discountValue: number; discountAmount: number; finalAmount: number } | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [couponChecking, setCouponChecking] = useState(false);
+
+  const computedDiscount = appliedCoupon
+    ? (appliedCoupon.discountType === 'PERCENT'
+        ? Math.round((rawTotalAmount * appliedCoupon.discountValue) / 100)
+        : Math.min(rawTotalAmount, appliedCoupon.discountValue))
+    : 0;
+  const totalAmount = Math.max(0, rawTotalAmount - computedDiscount);
+
+  const handleApplyCoupon = async () => {
+    const clean = couponInput.trim().toUpperCase();
+    if (!clean) return;
+    setCouponChecking(true);
+    setCouponError(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/coupons/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: clean, amount: rawTotalAmount }),
+      });
+      const json = await res.json();
+      if (json.success && json.data) {
+        setAppliedCoupon(json.data);
+        setCouponError(null);
+      } else {
+        setAppliedCoupon(null);
+        setCouponError(json.error || 'Invalid coupon code.');
+      }
+    } catch {
+      setCouponError('Unable to validate coupon right now.');
+    } finally {
+      setCouponChecking(false);
+    }
+  };
 
   // Handle Official Cashfree Return Callback (?cf_order_id=...&cf_status=success)
   useEffect(() => {
@@ -353,6 +391,7 @@ export const HospitalOnboarding: React.FC = () => {
           whatsappAddon,
           tokenSurgeAddon,
           totalAmount,
+          couponCode: appliedCoupon?.code || null,
           paymentMethod: paymentGateway,
           autopay: autopayRecord,
           initialDoctorName: initialDoctorName.trim() || 'Dr. Chief Consultant, MD',
@@ -1333,6 +1372,50 @@ export const HospitalOnboarding: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Coupon Code Box */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-black text-slate-900 dark:text-white">Have a Promo / Coupon Code?</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Apply a valid coupon from your Queueless admin to unlock instant discount.</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="ENTER CODE"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-black uppercase tracking-wider text-slate-900 dark:text-white w-36"
+                  />
+                  {appliedCoupon ? (
+                    <button
+                      type="button"
+                      onClick={() => { setAppliedCoupon(null); setCouponInput(''); setCouponError(null); }}
+                      className="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleApplyCoupon}
+                      disabled={couponChecking || !couponInput.trim()}
+                      className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {couponChecking ? 'Checking...' : 'Apply'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {couponError && (
+                <div className="text-xs font-bold text-rose-600 px-1">{couponError}</div>
+              )}
+              {appliedCoupon && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
+                  <span>✓ Coupon <strong>{appliedCoupon.code}</strong> applied ({appliedCoupon.discountType === 'PERCENT' ? `${appliedCoupon.discountValue}% OFF` : `${selectedCurrency.symbol}${appliedCoupon.discountValue} OFF`})</span>
+                  <span>-{selectedCurrency.symbol}{computedDiscount.toLocaleString()}</span>
+                </div>
+              )}
 
               {/* Order Total & Next */}
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">

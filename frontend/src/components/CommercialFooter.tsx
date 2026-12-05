@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { API_BASE_URL } from '../config/api';
 import {
   ShieldCheck,
   Zap,
@@ -25,6 +26,22 @@ import { GOOGLE_LANGUAGES, getStoredLanguage, changeLanguage } from '../utils/go
 export const CommercialFooter: React.FC = () => {
   const [currentLang, setCurrentLang] = useState<string>(getStoredLanguage);
   const [langToast, setLangToast] = useState<string | null>(null);
+  const [siteLinks, setSiteLinks] = useState({
+    instagramUrl: 'https://instagram.com/queueless',
+    youtubeUrl: 'https://youtube.com/@queueless',
+    twitterUrl: 'https://twitter.com/queueless',
+    linkedinUrl: 'https://linkedin.com/company/queueless',
+    contactEmail: 'contact@queuelesslabs.com',
+  });
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/v1/clinics/site-links`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.success && j.data) setSiteLinks((prev) => ({ ...prev, ...j.data }));
+      })
+      .catch(() => {});
+  }, []);
 
   const handleLanguageChange = (code: string) => {
     setCurrentLang(code);
@@ -87,52 +104,60 @@ export const CommercialFooter: React.FC = () => {
 
             {/* Clean Minimalist Social Media Icon Buttons */}
             <div className="pt-1 flex items-center gap-2">
-              <a
-                href="https://twitter.com/queueless"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-sky-500/20 text-slate-400 hover:text-sky-400 border border-slate-800 hover:border-sky-500/40 flex items-center justify-center transition-all"
-                title="X (Twitter)"
-              >
-                <Twitter className="w-3.5 h-3.5 fill-current" />
-              </a>
-              <a
-                href="https://linkedin.com/company/queueless"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-blue-500/20 text-slate-400 hover:text-blue-400 border border-slate-800 hover:border-blue-500/40 flex items-center justify-center transition-all"
-                title="LinkedIn"
-              >
-                <Linkedin className="w-3.5 h-3.5 fill-current" />
-              </a>
-              <a
-                href="https://youtube.com/@queueless"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-800 hover:border-rose-500/40 flex items-center justify-center transition-all"
-                title="YouTube"
-              >
-                <Youtube className="w-3.5 h-3.5 fill-current" />
-              </a>
-              <a
-                href="https://instagram.com/queueless"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-pink-500/20 text-slate-400 hover:text-pink-400 border border-slate-800 hover:border-pink-500/40 flex items-center justify-center transition-all"
-                title="Instagram"
-              >
-                <Instagram className="w-3.5 h-3.5" />
-              </a>
+              {siteLinks.twitterUrl && (
+                <a
+                  href={siteLinks.twitterUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-sky-500/20 text-slate-400 hover:text-sky-400 border border-slate-800 hover:border-sky-500/40 flex items-center justify-center transition-all"
+                  title="X (Twitter)"
+                >
+                  <Twitter className="w-3.5 h-3.5 fill-current" />
+                </a>
+              )}
+              {siteLinks.linkedinUrl && (
+                <a
+                  href={siteLinks.linkedinUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-blue-500/20 text-slate-400 hover:text-blue-400 border border-slate-800 hover:border-blue-500/40 flex items-center justify-center transition-all"
+                  title="LinkedIn"
+                >
+                  <Linkedin className="w-3.5 h-3.5 fill-current" />
+                </a>
+              )}
+              {siteLinks.youtubeUrl && (
+                <a
+                  href={siteLinks.youtubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-800 hover:border-rose-500/40 flex items-center justify-center transition-all"
+                  title="YouTube"
+                >
+                  <Youtube className="w-3.5 h-3.5 fill-current" />
+                </a>
+              )}
+              {siteLinks.instagramUrl && (
+                <a
+                  href={siteLinks.instagramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-pink-500/20 text-slate-400 hover:text-pink-400 border border-slate-800 hover:border-pink-500/40 flex items-center justify-center transition-all"
+                  title="Instagram"
+                >
+                  <Instagram className="w-3.5 h-3.5" />
+                </a>
+              )}
             </div>
 
             {/* Direct Official Contact */}
             <div className="pt-1">
               <a
-                href="mailto:contact@queuelesslabs.com"
+                href={`mailto:${siteLinks.contactEmail || 'contact@queuelesslabs.com'}`}
                 className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 hover:text-sky-400 transition-colors"
               >
                 <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>contact@queuelesslabs.com</span>
+                <span>{siteLinks.contactEmail || 'contact@queuelesslabs.com'}</span>
               </a>
               <p className="text-[11px] text-slate-500 mt-0.5">Enterprise onboarding, hospital networks & custom integrations</p>
             </div>

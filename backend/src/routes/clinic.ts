@@ -1338,3 +1338,62 @@ clinicRouter.put('/offer-bar', async (req, res) => {
     res.status(500).json({ success: false, error: (error as Error).message });
   }
 });
+
+// ==========================================
+// 16. Global Social & Site Links (Controlled from Founder Admin)
+// ==========================================
+const DEFAULT_SITE_LINKS = {
+  instagramUrl: 'https://instagram.com/queueless',
+  youtubeUrl: 'https://youtube.com/@queueless',
+  twitterUrl: 'https://twitter.com/queueless',
+  linkedinUrl: 'https://linkedin.com/company/queueless',
+  contactEmail: 'contact@queuelesslabs.com',
+  whatsappSupportUrl: 'https://wa.me/919876543210',
+};
+
+clinicRouter.get('/site-links', async (_req, res) => {
+  try {
+    const record = await prisma.auditLog.findFirst({
+      where: { entityType: 'PLATFORM_SITE_LINKS', entityId: 'GLOBAL' },
+      orderBy: { timestamp: 'desc' },
+    });
+    const links = record?.metadata ? { ...DEFAULT_SITE_LINKS, ...JSON.parse(record.metadata) } : DEFAULT_SITE_LINKS;
+    res.json({ success: true, data: links });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+clinicRouter.put('/site-links', async (req, res) => {
+  try {
+    let tenant = await prisma.tenant.findFirst();
+    if (!tenant) {
+      tenant = await prisma.tenant.create({
+        data: { name: 'Queueless Platform Network', slug: 'queueless-platform' },
+      });
+    }
+    const nextLinks = { ...DEFAULT_SITE_LINKS, ...req.body };
+    const existing = await prisma.auditLog.findFirst({
+      where: { entityType: 'PLATFORM_SITE_LINKS', entityId: 'GLOBAL' },
+    });
+    if (existing) {
+      await prisma.auditLog.update({
+        where: { id: existing.id },
+        data: { metadata: JSON.stringify(nextLinks), timestamp: new Date() },
+      });
+    } else {
+      await prisma.auditLog.create({
+        data: {
+          tenantId: tenant.id,
+          action: 'SITE_LINKS_UPDATED',
+          entityType: 'PLATFORM_SITE_LINKS',
+          entityId: 'GLOBAL',
+          metadata: JSON.stringify(nextLinks),
+        },
+      });
+    }
+    res.json({ success: true, data: nextLinks });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});

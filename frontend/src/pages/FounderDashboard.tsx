@@ -312,7 +312,47 @@ const DEFAULT_FOUNDER_DATA: FounderData = {
 export const FounderDashboard: React.FC = () => {
   const [data, setData] = useState<FounderData | null>(DEFAULT_FOUNDER_DATA);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'CLINICS' | 'LOGINS' | 'REVIEWS' | 'MAP' | 'DOCTORS' | 'COUPONS' | 'OFFER_BAR' | 'PITCH' | 'SECURITY'>('CLINICS');
+  const [activeTab, setActiveTab] = useState<'CLINICS' | 'LOGINS' | 'REVIEWS' | 'MAP' | 'DOCTORS' | 'COUPONS' | 'OFFER_BAR' | 'SITE_LINKS' | 'PITCH' | 'SECURITY'>('CLINICS');
+  const [siteLinks, setSiteLinks] = useState({
+    instagramUrl: 'https://instagram.com/queueless',
+    youtubeUrl: 'https://youtube.com/@queueless',
+    twitterUrl: 'https://twitter.com/queueless',
+    linkedinUrl: 'https://linkedin.com/company/queueless',
+    contactEmail: 'contact@queuelesslabs.com',
+    whatsappSupportUrl: 'https://wa.me/919876543210',
+  });
+  const [siteLinksSaving, setSiteLinksSaving] = useState(false);
+
+  const fetchSiteLinks = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/site-links`);
+      const json = await res.json();
+      if (json.success && json.data) setSiteLinks(json.data);
+    } catch {}
+  };
+
+  const handleSaveSiteLinks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSiteLinksSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/site-links`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(siteLinks),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setSiteLinks(json.data);
+        setToastMessage('✅ Social & Site Links updated live across the website footer!');
+      } else {
+        setToastMessage(`⚠️ ${json.error || 'Failed to save links'}`);
+      }
+    } catch {
+      setToastMessage('⚠️ Network error saving site links');
+    } finally {
+      setSiteLinksSaving(false);
+    }
+  };
   const [offerBar, setOfferBar] = useState({
     enabled: false,
     icon: '🎉',
@@ -378,6 +418,7 @@ export const FounderDashboard: React.FC = () => {
   useEffect(() => {
     fetchCoupons();
     fetchOfferBar();
+    fetchSiteLinks();
   }, []);
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
@@ -981,6 +1022,7 @@ export const FounderDashboard: React.FC = () => {
               { id: "DOCTORS", label: "Doctors & Cabins", icon: Stethoscope },
               { id: "COUPONS", label: `Coupon Codes (${coupons.length})`, icon: Tag },
               { id: "OFFER_BAR", label: "Top Offer Bar", icon: Sparkles },
+              { id: "SITE_LINKS", label: "Social & Site Links", icon: Globe },
               { id: "PITCH", label: "Pitch & ROI", icon: Award },
               { id: "SECURITY", label: "Passkeys & Health", icon: ShieldCheck },
             ].map((item) => {
@@ -2913,6 +2955,92 @@ export const FounderDashboard: React.FC = () => {
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Badge Text Color</label>
                 <input type="color" value={offerBar.badgeTextColor} onChange={(e) => setOfferBar({ ...offerBar, badgeTextColor: e.target.value })} className="w-full h-10 rounded-xl cursor-pointer border border-slate-200" />
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* TAB: SOCIAL & SITE LINKS MANAGER                               */}
+      {/* ============================================================== */}
+      {activeTab === 'SITE_LINKS' && (
+        <div className="space-y-6">
+          <form onSubmit={handleSaveSiteLinks} className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">Social Media &amp; Official Contact Links</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Customize Instagram, YouTube, X/Twitter, LinkedIn, and Contact Email displayed across the public website footer.</p>
+              </div>
+              <button
+                type="submit"
+                disabled={siteLinksSaving}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-md transition-all cursor-pointer disabled:opacity-50"
+              >
+                {siteLinksSaving ? 'Saving...' : 'Save Links'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Instagram URL</label>
+                <input
+                  type="url"
+                  placeholder="https://instagram.com/yourhandle"
+                  value={siteLinks.instagramUrl}
+                  onChange={(e) => setSiteLinks({ ...siteLinks, instagramUrl: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">YouTube URL</label>
+                <input
+                  type="url"
+                  placeholder="https://youtube.com/@yourchannel"
+                  value={siteLinks.youtubeUrl}
+                  onChange={(e) => setSiteLinks({ ...siteLinks, youtubeUrl: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">X (Twitter) URL</label>
+                <input
+                  type="url"
+                  placeholder="https://twitter.com/yourhandle"
+                  value={siteLinks.twitterUrl}
+                  onChange={(e) => setSiteLinks({ ...siteLinks, twitterUrl: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">LinkedIn URL</label>
+                <input
+                  type="url"
+                  placeholder="https://linkedin.com/company/yourcompany"
+                  value={siteLinks.linkedinUrl}
+                  onChange={(e) => setSiteLinks({ ...siteLinks, linkedinUrl: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Official Contact Email</label>
+                <input
+                  type="email"
+                  placeholder="contact@queuelesslabs.com"
+                  value={siteLinks.contactEmail}
+                  onChange={(e) => setSiteLinks({ ...siteLinks, contactEmail: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">WhatsApp Support URL</label>
+                <input
+                  type="url"
+                  placeholder="https://wa.me/919876543210"
+                  value={siteLinks.whatsappSupportUrl}
+                  onChange={(e) => setSiteLinks({ ...siteLinks, whatsappSupportUrl: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
               </div>
             </div>
           </form>

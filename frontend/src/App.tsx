@@ -16,6 +16,7 @@ import { SecurityPolicy } from './pages/SecurityPolicy';
 import { RefundPolicy } from './pages/RefundPolicy';
 import { API_BASE_URL } from './config/api';
 import { ScrollToTop } from './components/ScrollToTop';
+import { OfferBar } from './components/OfferBar';
 
 // Resilient lazy import with automatic chunk retry (prevents stuck blank/loading screens when new versions deploy)
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -68,6 +69,28 @@ import {
   AlertCircle,
   Zap,
 } from 'lucide-react';
+
+function PublicOfferBarWrapper() {
+  const location = useLocation();
+  const p = location.pathname;
+  const isInternal =
+    p.includes('/admin') ||
+    p.includes('/founder') ||
+    p.includes('/owner') ||
+    p.includes('/super-admin') ||
+    p.includes('/platform-admin') ||
+    p.includes('/queueless-admin') ||
+    p.includes('/reception') ||
+    p.includes('/doctor') ||
+    p.includes('/display') ||
+    p.includes('/kiosk') ||
+    p.includes('/check-in') ||
+    p.startsWith('/token') ||
+    p.startsWith('/status') ||
+    p.startsWith('/rx');
+  if (isInternal) return null;
+  return <OfferBar />;
+}
 
 function Navigation() {
   const location = useLocation();
@@ -382,6 +405,7 @@ export function App() {
     <BrowserRouter>
       <ScrollToTop />
       <div className="min-h-screen bg-slate-50/60 dark:bg-slate-950 flex flex-col font-sans transition-colors duration-200">
+        <PublicOfferBarWrapper />
         <Navigation />
         <main className="flex-1">
           <Routes>

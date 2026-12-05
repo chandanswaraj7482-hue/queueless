@@ -312,7 +312,53 @@ const DEFAULT_FOUNDER_DATA: FounderData = {
 export const FounderDashboard: React.FC = () => {
   const [data, setData] = useState<FounderData | null>(DEFAULT_FOUNDER_DATA);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'CLINICS' | 'LOGINS' | 'REVIEWS' | 'MAP' | 'DOCTORS' | 'COUPONS' | 'PITCH' | 'SECURITY'>('CLINICS');
+  const [activeTab, setActiveTab] = useState<'CLINICS' | 'LOGINS' | 'REVIEWS' | 'MAP' | 'DOCTORS' | 'COUPONS' | 'OFFER_BAR' | 'PITCH' | 'SECURITY'>('CLINICS');
+  const [offerBar, setOfferBar] = useState({
+    enabled: false,
+    icon: '🎉',
+    text: 'LAUNCH OFFER: Get 50% OFF your first 3 months on Queueless Healthcare OS!',
+    badgeText: 'CODE: LAUNCH50',
+    couponCode: 'LAUNCH50',
+    ctaText: 'Claim Offer →',
+    ctaUrl: '/signup',
+    bgColor: '#0F172A',
+    textColor: '#FFFFFF',
+    badgeBgColor: '#10B981',
+    badgeTextColor: '#FFFFFF',
+    sticky: true,
+  });
+  const [offerBarSaving, setOfferBarSaving] = useState(false);
+
+  const fetchOfferBar = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/offer-bar`);
+      const json = await res.json();
+      if (json.success && json.data) setOfferBar(json.data);
+    } catch {}
+  };
+
+  const handleSaveOfferBar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOfferBarSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/offer-bar`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(offerBar),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setOfferBar(json.data);
+        setToastMessage('✅ Top Offer Bar saved & updated live across the site!');
+      } else {
+        setToastMessage(`⚠️ ${json.error || 'Failed to save Offer Bar'}`);
+      }
+    } catch {
+      setToastMessage('⚠️ Network error saving Offer Bar');
+    } finally {
+      setOfferBarSaving(false);
+    }
+  };
   const [coupons, setCoupons] = useState<any[]>([]);
   const [newCouponCode, setNewCouponCode] = useState('');
   const [newCouponType, setNewCouponType] = useState<'PERCENT' | 'FLAT'>('PERCENT');
@@ -331,6 +377,7 @@ export const FounderDashboard: React.FC = () => {
 
   useEffect(() => {
     fetchCoupons();
+    fetchOfferBar();
   }, []);
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
@@ -933,6 +980,7 @@ export const FounderDashboard: React.FC = () => {
               { id: "MAP", label: "Live Map", icon: MapPin },
               { id: "DOCTORS", label: "Doctors & Cabins", icon: Stethoscope },
               { id: "COUPONS", label: `Coupon Codes (${coupons.length})`, icon: Tag },
+              { id: "OFFER_BAR", label: "Top Offer Bar", icon: Sparkles },
               { id: "PITCH", label: "Pitch & ROI", icon: Award },
               { id: "SECURITY", label: "Passkeys & Health", icon: ShieldCheck },
             ].map((item) => {
@@ -2676,6 +2724,198 @@ export const FounderDashboard: React.FC = () => {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* TAB: TOP OFFER / SALE BAR CONTROLLER                           */}
+      {/* ============================================================== */}
+      {activeTab === 'OFFER_BAR' && (
+        <div className="space-y-6">
+          <form onSubmit={handleSaveOfferBar} className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">Global Top Sale / Offer Bar</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Control the top announcement strip, coupon badge, icon, and colors live across your public website.</p>
+              </div>
+              <button
+                type="submit"
+                disabled={offerBarSaving}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-md transition-all cursor-pointer disabled:opacity-50"
+              >
+                {offerBarSaving ? 'Saving...' : 'Save Offer Bar'}
+              </button>
+            </div>
+
+            {/* Toggles */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="flex items-center justify-between p-4 rounded-2xl border border-slate-200 dark:border-slate-800 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                <div>
+                  <div className="text-xs font-black text-slate-900 dark:text-white">Show Top Offer Bar</div>
+                  <div className="text-[11px] text-slate-500">Display this strip above the navbar on public pages.</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={offerBar.enabled}
+                  onChange={(e) => setOfferBar({ ...offerBar, enabled: e.target.checked })}
+                  className="w-5 h-5 accent-indigo-600 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-4 rounded-2xl border border-slate-200 dark:border-slate-800 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                <div>
+                  <div className="text-xs font-black text-slate-900 dark:text-white">Sticky While Scrolling</div>
+                  <div className="text-[11px] text-slate-500">Keep the offer bar pinned at the top of the screen.</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={offerBar.sticky}
+                  onChange={(e) => setOfferBar({ ...offerBar, sticky: e.target.checked })}
+                  className="w-5 h-5 accent-indigo-600 cursor-pointer"
+                />
+              </label>
+            </div>
+
+            {/* Live Preview */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Live Preview</div>
+              <div
+                style={{ backgroundColor: offerBar.bgColor, color: offerBar.textColor }}
+                className="w-full px-4 py-2.5 rounded-2xl text-xs font-semibold flex flex-wrap items-center justify-center gap-2.5 shadow-sm"
+              >
+                {offerBar.icon && <span className="text-sm">{offerBar.icon}</span>}
+                <span className="font-bold">{offerBar.text}</span>
+                {offerBar.badgeText && (
+                  <span
+                    style={{ backgroundColor: offerBar.badgeBgColor, color: offerBar.badgeTextColor }}
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-black tracking-wider uppercase"
+                  >
+                    {offerBar.badgeText}
+                  </span>
+                )}
+                {offerBar.ctaText && <span className="underline font-black">{offerBar.ctaText}</span>}
+              </div>
+            </div>
+
+            {/* Icon & Theme Presets */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-2">Choose Icon</label>
+                <div className="flex flex-wrap gap-2">
+                  {['🎉', '🔥', '⚡', '🎟️', '🏥', '💎', '🚀', '✨'].map((ic) => (
+                    <button
+                      key={ic}
+                      type="button"
+                      onClick={() => setOfferBar({ ...offerBar, icon: ic })}
+                      className={`w-10 h-10 rounded-xl border text-lg flex items-center justify-center cursor-pointer transition-all ${
+                        offerBar.icon === ic ? 'border-indigo-600 bg-indigo-50 scale-105' : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {ic}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-2">Quick Theme Presets</label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { name: 'Festive Red', bg: '#991B1B', txt: '#FFFFFF', bbg: '#FFFFFF', btxt: '#991B1B' },
+                    { name: 'Obsidian', bg: '#0F172A', txt: '#FFFFFF', bbg: '#10B981', btxt: '#FFFFFF' },
+                    { name: 'Indigo', bg: '#4338CA', txt: '#FFFFFF', bbg: '#FDE047', btxt: '#1E1B4B' },
+                    { name: 'Emerald', bg: '#065F46', txt: '#FFFFFF', bbg: '#FFFFFF', btxt: '#065F46' },
+                    { name: 'Royal Gold', bg: '#78350F', txt: '#FEF3C7', bbg: '#F59E0B', btxt: '#FFFFFF' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => setOfferBar({
+                        ...offerBar,
+                        bgColor: preset.bg,
+                        textColor: preset.txt,
+                        badgeBgColor: preset.bbg,
+                        badgeTextColor: preset.btxt,
+                      })}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-50 cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span className="w-3 h-3 rounded-full" style={{ backgroundColor: preset.bg }} />
+                      <span>{preset.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Text & Links */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Offer Headline Text</label>
+                <input
+                  type="text"
+                  value={offerBar.text}
+                  onChange={(e) => setOfferBar({ ...offerBar, text: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Badge Pill Text</label>
+                <input
+                  type="text"
+                  value={offerBar.badgeText}
+                  onChange={(e) => setOfferBar({ ...offerBar, badgeText: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Click-to-Copy Coupon Code</label>
+                <input
+                  type="text"
+                  value={offerBar.couponCode}
+                  onChange={(e) => setOfferBar({ ...offerBar, couponCode: e.target.value.toUpperCase() })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono font-black uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">CTA Link Text</label>
+                <input
+                  type="text"
+                  value={offerBar.ctaText}
+                  onChange={(e) => setOfferBar({ ...offerBar, ctaText: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">CTA Destination URL</label>
+                <input
+                  type="text"
+                  value={offerBar.ctaUrl}
+                  onChange={(e) => setOfferBar({ ...offerBar, ctaUrl: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            {/* Custom Color Pickers */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Bar Background</label>
+                <input type="color" value={offerBar.bgColor} onChange={(e) => setOfferBar({ ...offerBar, bgColor: e.target.value })} className="w-full h-10 rounded-xl cursor-pointer border border-slate-200" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Bar Text Color</label>
+                <input type="color" value={offerBar.textColor} onChange={(e) => setOfferBar({ ...offerBar, textColor: e.target.value })} className="w-full h-10 rounded-xl cursor-pointer border border-slate-200" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Badge Background</label>
+                <input type="color" value={offerBar.badgeBgColor} onChange={(e) => setOfferBar({ ...offerBar, badgeBgColor: e.target.value })} className="w-full h-10 rounded-xl cursor-pointer border border-slate-200" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Badge Text Color</label>
+                <input type="color" value={offerBar.badgeTextColor} onChange={(e) => setOfferBar({ ...offerBar, badgeTextColor: e.target.value })} className="w-full h-10 rounded-xl cursor-pointer border border-slate-200" />
+              </div>
+            </div>
+          </form>
         </div>
       )}
 

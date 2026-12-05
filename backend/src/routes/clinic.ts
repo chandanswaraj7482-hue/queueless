@@ -1268,3 +1268,73 @@ clinicRouter.post('/coupons/validate', async (req, res) => {
     res.status(500).json({ success: false, error: (error as Error).message });
   }
 });
+
+// ==========================================
+// 15. Global Top Offer / Sale Bar (Controlled from Founder Admin)
+// ==========================================
+const DEFAULT_OFFER_BAR = {
+  enabled: false,
+  icon: '🎉',
+  text: 'LAUNCH OFFER: Get 50% OFF your first 3 months on Queueless Healthcare OS!',
+  badgeText: 'CODE: LAUNCH50',
+  couponCode: 'LAUNCH50',
+  ctaText: 'Claim Offer →',
+  ctaUrl: '/signup',
+  bgColor: '#0F172A',
+  textColor: '#FFFFFF',
+  badgeBgColor: '#10B981',
+  badgeTextColor: '#FFFFFF',
+  sticky: true,
+};
+
+clinicRouter.get('/offer-bar', async (_req, res) => {
+  try {
+    const record = await prisma.auditLog.findFirst({
+      where: { entityType: 'PLATFORM_OFFER_BAR', entityId: 'GLOBAL' },
+      orderBy: { timestamp: 'desc' },
+    });
+    const config = record?.metadata ? { ...DEFAULT_OFFER_BAR, ...JSON.parse(record.metadata) } : DEFAULT_OFFER_BAR;
+    res.json({ success: true, data: config });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});
+
+clinicRouter.put('/offer-bar', async (req, res) => {
+  try {
+    let tenant = await prisma.tenant.findFirst();
+    if (!tenant) {
+      tenant = await prisma.tenant.create({
+        data: { name: 'Queueless Platform Network', slug: 'queueless-platform' },
+      });
+    }
+    const nextConfig = {
+      ...DEFAULT_OFFER_BAR,
+      ...req.body,
+      enabled: Boolean(req.body.enabled),
+      sticky: req.body.sticky !== undefined ? Boolean(req.body.sticky) : true,
+    };
+    const existing = await prisma.auditLog.findFirst({
+      where: { entityType: 'PLATFORM_OFFER_BAR', entityId: 'GLOBAL' },
+    });
+    if (existing) {
+      await prisma.auditLog.update({
+        where: { id: existing.id },
+        data: { metadata: JSON.stringify(nextConfig), timestamp: new Date() },
+      });
+    } else {
+      await prisma.auditLog.create({
+        data: {
+          tenantId: tenant.id,
+          action: 'OFFER_BAR_UPDATED',
+          entityType: 'PLATFORM_OFFER_BAR',
+          entityId: 'GLOBAL',
+          metadata: JSON.stringify(nextConfig),
+        },
+      });
+    }
+    res.json({ success: true, data: nextConfig });
+  } catch (error) {
+    res.status(500).json({ success: false, error: (error as Error).message });
+  }
+});

@@ -75,7 +75,7 @@ export const TermsOfService: React.FC = () => {
                 <span>Agreement to Terms & Legal Scope</span>
               </h2>
               <p>
-                These Terms of Service ("Terms") constitute a legally binding contract between <strong>Queueless Technologies Inc. / Queueless Labs</strong> ("Queueless", "we", "us") and the healthcare provider, hospital, clinic, diagnostic center, or individual user ("Customer", "you") accessing or utilizing the Queueless Healthcare Operating System ("Platform") and all associated portals, APIs, mobile interfaces, and services.
+                These Terms of Service ("Terms") constitute a legally binding contract between <strong>Queueless</strong> (operated independently as an individual / sole proprietor SaaS product, "Queueless", "we", "us") and the healthcare provider, hospital, clinic, diagnostic center, or individual user ("Customer", "you") accessing or utilizing the Queueless Healthcare Operating System ("Platform") and all associated portals, APIs, mobile interfaces, and services.
               </p>
               <p>
                 By creating a hospital account, subscribing to any plan, checking in as a patient, or accessing any console (Hospital Admin, Doctor, Reception, Founder, TV Kiosk, or Patient Portal), you affirm that you have read, understood, and agreed to be bound by these Terms and our <Link to="/privacy" className="text-blue-600 dark:text-cyan-400 underline font-semibold">Privacy Policy</Link>, <Link to="/refund-policy" className="text-blue-600 dark:text-cyan-400 underline font-semibold">Refund & Cancellation Policy</Link>, and <Link to="/security" className="text-blue-600 dark:text-cyan-400 underline font-semibold">Security Policy</Link>.
@@ -202,10 +202,10 @@ export const TermsOfService: React.FC = () => {
                 <span>Intellectual Property Rights</span>
               </h2>
               <ul className="space-y-1.5 list-disc pl-5 text-slate-600 dark:text-slate-400">
-                <li>The Platform, including all software, designs, algorithms, documentation, trademarks, and content, is the exclusive intellectual property of Queueless Technologies Inc.</li>
+                <li>The Platform, including all software, designs, algorithms, documentation, trademarks, and content, is the exclusive intellectual property of Queueless (Individual Founder / Sole Proprietor).</li>
                 <li>Your subscription grants a limited, non-exclusive, non-transferable, revocable license to use the Platform for your internal healthcare operations during the active subscription period.</li>
                 <li>Hospital-uploaded logos, branding assets, and patient data remain the property of the respective hospital/patient. Queueless claims no ownership over customer-generated content.</li>
-                <li>The Queueless name, logo, and "Zero-Wait Clinical Queue Operating System" tagline are trademarks of Queueless Technologies Inc.</li>
+                <li>The Queueless name, logo, and "Zero-Wait Clinical Queue Operating System" tagline are trademarks of Queueless.</li>
               </ul>
             </section>
 
@@ -323,7 +323,7 @@ export const TermsOfService: React.FC = () => {
                 For custom Enterprise Master Service Agreements (MSAs), HIPAA BAA signatures, institutional tenders, or any questions regarding these Terms:
               </p>
               <div className="p-4 bg-slate-50 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                <p className="font-black text-slate-900 dark:text-white text-sm">Queueless Technologies Inc. • Legal Division</p>
+                <p className="font-black text-slate-900 dark:text-white text-sm">Queueless • Individual Proprietor &amp; Legal Contact</p>
                 <p><strong>Registered Office:</strong> Technology Corridor, Outer Ring Road, Bangalore, Karnataka 560103, India</p>
                 <p><strong>CIN / Company Registration:</strong> Available upon request</p>
                 <div className="space-y-1 pt-1">

@@ -81,7 +81,7 @@ export const PrivacyPolicy: React.FC = () => {
                 <span>Our Identity, Scope & Fiduciary Commitment</span>
               </h2>
               <p>
-                <strong>Queueless Technologies Inc. / Queueless Labs</strong> ("Queueless", "we", "us", or "our") develops and operates the <strong>Queueless Healthcare Operating System</strong> ("Platform"), an autonomous zero-wait outpatient queue management and digital clinical workflow platform used by hospitals, polyclinics, medical colleges, diagnostic centers, and healthcare facilities worldwide.
+                <strong>Queueless</strong> (operated independently by an individual founder / sole proprietor, "Queueless", "we", "us", or "our") develops and operates the <strong>Queueless Healthcare Operating System</strong> ("Platform"), an autonomous zero-wait outpatient queue management and digital clinical workflow platform used by hospitals, polyclinics, medical colleges, diagnostic centers, and healthcare facilities worldwide.
               </p>
               <p>
                 This Privacy Policy explains how we collect, use, store, disclose, and protect information when you access or use the Platform, including our website at <a href="https://queueless-os.vercel.app" className="text-blue-600 dark:text-blue-400 underline font-semibold">queueless-os.vercel.app</a>, mobile-optimized patient check-in interfaces, hospital admin dashboards, doctor consultation consoles, reception POS terminals, TV kiosk displays, and any associated APIs.
@@ -504,7 +504,7 @@ export const PrivacyPolicy: React.FC = () => {
 
               <div className="p-5 bg-slate-50 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
                 <p className="font-black text-slate-900 dark:text-white text-sm">
-                  Queueless Technologies Inc. • Queueless Labs
+                  Queueless • Individual Founder &amp; Operator
                 </p>
                 <p><strong>Designated Grievance Officer:</strong> Chief Privacy & Compliance Officer</p>
                 <p><strong>Registered Legal Office:</strong> Technology Corridor, Outer Ring Road, Bangalore, Karnataka 560103, India</p>

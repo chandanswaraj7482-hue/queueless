@@ -4286,7 +4286,7 @@ export const QueuelessWebsite: React.FC = () => {
               </div>
 
               <div className="pt-4 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-[11px] text-slate-400">Published by Queueless Labs Inc.</span>
+                <span className="text-[11px] text-slate-400">Published by Queueless</span>
                 <button
                   onClick={() => {
                     setShowPitchDeckModal(false);

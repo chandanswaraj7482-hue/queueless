@@ -1257,24 +1257,23 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
     const finalCurrency = String(currency || 'USD').toUpperCase();
     const amountCents = Math.max(100, Math.round((Number(amount) || 49) * 100));
     const returnUrl = `https://queueless-os.vercel.app/signup?dodo_order_id=${orderRef}`;
+    const dodoProductId = process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk';
 
-    const dodoResponse = await fetch('https://api.dodopayments.com/checkouts', {
+    const dodoResponse = await fetch('https://live.dodopayments.com/checkouts', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        billing: { country: 'US' },
         billing_currency: finalCurrency,
         customer: {
           email: String(adminEmail || 'admin@queuelesslabs.com').trim(),
           name: String(hospitalName || 'Hospital Facility').trim(),
         },
-        payment_link: true,
         product_cart: [
           {
-            name: `Queueless OS ${planId} Plan`,
+            product_id: dodoProductId,
             amount: amountCents,
             quantity: 1,
           },

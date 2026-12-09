@@ -107,7 +107,7 @@ export const PricingPage: React.FC = () => {
     WORLDWIDE_CURRENCIES[currencyCode] || WORLDWIDE_CURRENCIES.USD;
 
   const handleSelectPlan = (plan: PlanTemplate) => {
-    navigate(`/signup?plan=${plan.id}&currency=${currencyCode}&cycle=${billingCycle}&mode=cashfree`);
+    navigate(`/signup?plan=${plan.id}&currency=${currencyCode}&cycle=${billingCycle}&mode=dodo`);
   };
 
   const filteredFaqs =

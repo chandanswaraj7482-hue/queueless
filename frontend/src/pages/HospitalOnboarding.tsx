@@ -562,137 +562,57 @@ export const HospitalOnboarding: React.FC = () => {
       return;
     }
 
-    // Launch Dodo Payments Live Checkout for Global / Non-INR currencies
-    if (currencyCode !== 'INR' || paymentGateway === 'DODOPAYMENTS') {
-      setIsProcessing(true);
-      setErrorMsg(null);
-      try {
-        sessionStorage.setItem(
-          'queueless_pending_onboarding',
-          JSON.stringify({
-            hospitalName,
-            slug,
-            address,
-            city,
-            phone,
-            adminEmail,
-            adminPassword,
-            receptionPin,
-            doctorPin,
-            doctorCabinSlug,
-            initialDoctorName,
-            initialDoctorSpecialty,
-            initialDoctorRoom,
-            planId: selectedPlan.id,
-            billingCycle,
-            currencyCode,
-            hardwareAddon,
-            whatsappAddon,
-            tokenSurgeAddon,
-            totalAmount,
-          })
-        );
+    // Launch Live Dodo Payments Checkout for ALL currencies (INR, USD, Global)
+    setIsProcessing(true);
+    setErrorMsg(null);
+    try {
+      sessionStorage.setItem(
+        'queueless_pending_onboarding',
+        JSON.stringify({
+          hospitalName,
+          slug,
+          address,
+          city,
+          phone,
+          adminEmail,
+          adminPassword,
+          receptionPin,
+          doctorPin,
+          doctorCabinSlug,
+          initialDoctorName,
+          initialDoctorSpecialty,
+          initialDoctorRoom,
+          planId: selectedPlan.id,
+          billingCycle,
+          currencyCode,
+          hardwareAddon,
+          whatsappAddon,
+          tokenSurgeAddon,
+          totalAmount,
+        })
+      );
 
-        const dodoRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/dodo-create-order`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            hospitalName: hospitalName.trim() || 'Hospital Facility',
-            adminEmail: adminEmail.trim(),
-            amount: Math.max(1, totalAmount),
-            planId: selectedPlan.id,
-            currency: currencyCode,
-          }),
-        });
-        const dodoJson = await dodoRes.json();
-        if (dodoJson.success && dodoJson.data?.checkoutUrl) {
-          window.location.href = dodoJson.data.checkoutUrl;
-          return;
-        } else {
-          setErrorMsg(dodoJson.error || 'Could not initiate Dodo Payments checkout.');
-          setIsProcessing(false);
-          return;
-        }
-      } catch (err: any) {
-        setErrorMsg(err?.message || 'Dodo Payments gateway error.');
-        setIsProcessing(false);
+      const dodoRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/dodo-create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hospitalName: hospitalName.trim() || 'Hospital Facility',
+          adminEmail: adminEmail.trim(),
+          amount: Math.max(1, totalAmount),
+          planId: selectedPlan.id,
+          currency: currencyCode,
+        }),
+      });
+      const dodoJson = await dodoRes.json();
+      if (dodoJson.success && dodoJson.data?.checkoutUrl) {
+        window.location.href = dodoJson.data.checkoutUrl;
         return;
       }
-    }
-
-    // Launch Official Cashfree Payments Checkout Popup (_modal) for both UPI & Card (INR)
-    if (true) {
-      setIsProcessing(true);
-      setErrorMsg(null);
-      try {
-        sessionStorage.setItem(
-          'queueless_pending_onboarding',
-          JSON.stringify({
-            hospitalName,
-            slug,
-            address,
-            city,
-            phone,
-            adminEmail,
-            adminPassword,
-            receptionPin,
-            doctorPin,
-            doctorCabinSlug,
-            initialDoctorName,
-            initialDoctorSpecialty,
-            initialDoctorRoom,
-            planId: selectedPlan.id,
-            billingCycle,
-            currencyCode,
-            hardwareAddon,
-            whatsappAddon,
-            tokenSurgeAddon,
-            totalAmount,
-          })
-        );
-
-        const orderRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/cashfree-create-order`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            hospitalName: hospitalName.trim() || 'Hospital Facility',
-            adminEmail: adminEmail.trim(),
-            phone: phone.trim(),
-            amount: currencyCode === 'INR' ? Math.max(1, totalAmount) : 1,
-            planId: selectedPlan.id,
-            currency: currencyCode,
-          }),
-        });
-        const orderJson = await orderRes.json();
-
-        if (orderJson.success && orderJson.data?.paymentSessionId && (window as any).Cashfree) {
-          const cashfree = (window as any).Cashfree({
-            mode: orderJson.data.environment === 'production' ? 'production' : 'sandbox',
-          });
-          const cfResult = await cashfree.checkout({
-            paymentSessionId: orderJson.data.paymentSessionId,
-            redirectTarget: '_modal',
-          });
-          if (cfResult?.error) {
-            setErrorMsg(cfResult.error.message || 'Cashfree checkout was cancelled or failed. Please try again.');
-            return;
-          }
-          // Payment / Mandate completed in popup modal -> provision hospital immediately!
-          sessionStorage.removeItem('queueless_pending_onboarding');
-          await executeSubscriptionProvisioning();
-          return;
-        }
-
-        if (orderJson.success && orderJson.data?.hostedCheckoutUrl) {
-          window.location.href = orderJson.data.hostedCheckoutUrl;
-          return;
-        }
-        setErrorMsg(orderJson.error || 'Could not initialize Cashfree checkout. Please try again.');
-      } catch (err: any) {
-        setErrorMsg(err?.message || 'Network error connecting to Cashfree.');
-      } finally {
-        setIsProcessing(false);
-      }
+      setErrorMsg(dodoJson.error || 'Could not initiate Dodo Payments checkout. Please try again.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Dodo Payments gateway error.');
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -1508,40 +1428,47 @@ export const HospitalOnboarding: React.FC = () => {
           )}
 
           {/* ============================================================== */}
-          {/* STEP 4: Payment Gateway Checkout (Dodo Payments, Cashfree) */}
+          {/* STEP 4: Live Dodo Payments Checkout */}
           {/* ============================================================== */}
           {currentStep === 4 && (
-            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 p-6 sm:p-10 shadow-xl space-y-6 animate-in fade-in">
-              <div className="border-b border-slate-100 dark:border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-200/60 dark:border-emerald-800">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 p-6 sm:p-8 shadow-xl space-y-6 animate-in fade-in">
+              {/* Clean Header & Compact Due Today Summary */}
+              <div className="border-b border-slate-100 dark:border-slate-800 pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-200/70 dark:border-emerald-800">
                       Step 4 of 4 • 14-Day Free Pilot
                     </span>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/80 px-2.5 py-1 rounded-full border border-blue-200/60 dark:border-blue-800">
-                      AutoPay Mandate Setup
+                    <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/80 px-2.5 py-1 rounded-full border border-blue-200/70 dark:border-blue-800">
+                      Dodo Payments Live
                     </span>
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-slate-950 dark:text-white mt-2">
-                    Authorize AutoPay & Start 14-Day Free Pilot
+                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-950 dark:text-white">
+                    Complete Setup & Activate Pilot
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Pay <strong>{selectedCurrency.symbol}0 today</strong>. Your hospital unlocks immediately. When your 14-day free pilot concludes, your chosen {selectedPlan.name} is automatically purchased via AutoPay.
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl leading-relaxed">
+                    Your hospital workspace activates immediately. Selected plan:{' '}
+                    <strong className="text-slate-800 dark:text-slate-200">{selectedPlan.name}</strong> ({selectedCurrency.symbol}{totalAmount.toLocaleString()} / {billingCycle === 'ANNUAL' ? 'year' : 'month'}).
                   </p>
                 </div>
 
-                <div className="text-right bg-emerald-50/80 dark:bg-emerald-950/60 p-3.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-800">
-                  <div className="flex items-center gap-1.5 justify-end">
+                <div className="shrink-0 bg-emerald-50/90 dark:bg-emerald-950/50 px-5 py-3.5 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 flex flex-col items-start md:items-end justify-center min-w-[210px]">
+                  <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-black uppercase tracking-wider">
-                      Due Today
+                    <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-black uppercase tracking-wider whitespace-nowrap">
+                      14-Day Pilot • Cancel Anytime
                     </span>
                   </div>
-                  <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono block">
-                    {selectedCurrency.symbol}0 <span className="text-xs font-normal text-emerald-700 dark:text-emerald-300">FREE FOR 14 DAYS</span>
-                  </span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-semibold mt-0.5">
-                    Then {selectedCurrency.symbol}{totalAmount.toLocaleString()} / {billingCycle === 'ANNUAL' ? 'year' : 'month'} auto-debit on Day 15
+                  <div className="flex items-baseline gap-2 mt-1 whitespace-nowrap">
+                    <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
+                      {selectedCurrency.symbol}{totalAmount.toLocaleString()}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      / {billingCycle === 'ANNUAL' ? 'yr' : 'mo'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-0.5 whitespace-nowrap">
+                    Instant Hospital Provisioning
                   </span>
                 </div>
               </div>
@@ -1551,21 +1478,18 @@ export const HospitalOnboarding: React.FC = () => {
                 <div className="p-4 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200 rounded-2xl text-xs space-y-2 animate-in fade-in">
                   <div className="flex items-center gap-2 font-black text-rose-700 dark:text-rose-300">
                     <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>Payment Simulation Result: Transaction Declined or Cancelled</span>
+                    <span>Payment Cancelled or Declined</span>
                   </div>
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed font-normal">
                     {paymentCancelledNotice}
                   </p>
-                  <div className="pt-1 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentCancelledNotice(null)}
-                      className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer shadow-xs active:scale-95"
-                    >
-                      Dismiss & Retry
-                    </button>
-                    <span className="text-[11px] text-slate-400">Clicking below will re-open the payment simulator.</span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentCancelledNotice(null)}
+                    className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer shadow-xs"
+                  >
+                    Dismiss & Retry
+                  </button>
                 </div>
               )}
 
@@ -1573,147 +1497,118 @@ export const HospitalOnboarding: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black text-slate-900 dark:text-white">
-                    Select AutoPay Payment Method:
+                    Choose Payment Method (Powered by Dodo Payments)
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
-                    256-Bit SSL Encrypted • Recurring AutoPay
+                    256-Bit SSL • PCI-DSS Verified
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Dedicated Cashfree UPI AutoPay Tab (Primary / Default) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMode('UPI');
-                      setPaymentCancelledNotice(null);
-                    }}
-                    className={`p-3.5 rounded-2xl border-2 transition-all flex flex-col items-start gap-1 cursor-pointer relative ${paymentMode === 'UPI'
-                      ? 'border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/40 shadow-md ring-2 ring-emerald-500/10'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-950'
-                      }`}
-                  >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="font-black text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                        <span>UPI AutoPay (Cashfree)</span>
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-black uppercase">
-                        CASHFREE & NPCI
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 text-left">
-                      Google Pay, PhonePe, Paytm, BHIM e-Mandate
-                    </span>
-                  </button>
-
-                  {/* Credit / Debit Card Tab */}
                   <button
                     type="button"
                     onClick={() => {
                       setPaymentMode('CARD');
                       setPaymentCancelledNotice(null);
                     }}
-                    className={`p-3.5 rounded-2xl border-2 transition-all flex flex-col items-start gap-1 cursor-pointer ${paymentMode === 'CARD'
-                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/50 shadow-md ring-2 ring-blue-500/10'
+                    className={`p-4 rounded-2xl border-2 transition-all flex flex-col items-start gap-1.5 cursor-pointer ${paymentMode === 'CARD'
+                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 shadow-sm ring-2 ring-blue-500/10'
                       : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-950'
                       }`}
                   >
                     <div className="flex items-center justify-between w-full">
-                      <span className="font-black text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <span className="font-black text-xs text-slate-900 dark:text-white flex items-center gap-2">
                         <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        <span>Credit / Debit Card</span>
+                        <span>Cards, Apple Pay & Google Pay</span>
                       </span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[9px] font-black uppercase">
-                        GLOBAL & RUPAY
+                      <span className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[9px] font-black uppercase">
+                        GLOBAL & INDIA
                       </span>
                     </div>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 text-left">
-                      Visa, Mastercard, RuPay & Amex Card AutoPay
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 text-left">
+                      Visa, Mastercard, RuPay, Amex, Apple Pay & Google Pay
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMode('UPI');
+                      setPaymentCancelledNotice(null);
+                    }}
+                    className={`p-4 rounded-2xl border-2 transition-all flex flex-col items-start gap-1.5 cursor-pointer ${paymentMode === 'UPI'
+                      ? 'border-emerald-600 bg-emerald-50/50 dark:bg-emerald-950/40 shadow-sm ring-2 ring-emerald-500/10'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-950'
+                      }`}
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span className="font-black text-xs text-slate-900 dark:text-white flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>UPI & Local Methods</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-black uppercase">
+                        DODO LIVE
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 text-left">
+                      Instant checkout via Dodo Payments hosted gateway
                     </span>
                   </button>
                 </div>
               </div>
 
-              {/* Gateway-Specific Form */}
-              <form onSubmit={handleInitiatePayment} className="space-y-4 pt-2">
-                <div className="p-5 bg-gradient-to-br from-emerald-50/80 to-teal-50/40 dark:from-emerald-950/40 dark:to-teal-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                    <div className="flex items-center gap-2">
-                      {paymentMode === 'CARD' ? (
-                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                      ) : (
-                        <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      )}
-                      <span>
-                        {paymentMode === 'CARD'
-                          ? 'Official Cashfree Card Checkout (Visa / Mastercard / RuPay / Amex)'
-                          : 'Official Cashfree UPI & NetBanking Checkout'}
-                      </span>
+              {/* Clean Checkout Form */}
+              <form onSubmit={handleInitiatePayment} className="space-y-4">
+                <div className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-950/70 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Official Dodo Payments Secure Checkout</span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase border border-emerald-200 dark:border-emerald-800">
-                      Live In-Page Popup
-                    </span>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      You will be redirected to Dodo Payments' encrypted checkout to complete your {selectedCurrency.code} payment, then automatically returned here with your live Hospital Admin, Doctor & Reception workspaces unlocked.
+                    </p>
                   </div>
-
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Clicking the button below opens the official <strong>Cashfree Payments Popup</strong> right here — pay securely via{' '}
-                    {paymentMode === 'CARD'
-                      ? <strong>Credit / Debit Cards (Visa, Mastercard, RuPay, Amex)</strong>
-                      : <strong>UPI (GPay, PhonePe, Paytm, BHIM), Cards, or NetBanking</strong>}
-                    {' '}with zero page redirect.
-                  </p>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/60">
-                    <span>✓ Powered by <strong>Cashfree Payments</strong> • PCI-DSS Level 1</span>
-                    <span>✓ Instant Hospital Workspace Activation</span>
-                  </div>
-                </div>
-
-                {/* Explicit AutoPay Recurring Mandate Consent & 14-Day Free Pilot Terms */}
-                <div className="p-4 bg-emerald-50/60 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200/90 dark:border-emerald-800/80 space-y-3">
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      id="autopayConsent"
-                      checked={autopayConsent}
-                      onChange={(e) => setAutopayConsent(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                    />
-                    <label htmlFor="autopayConsent" className="text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
-                      <strong className="text-slate-950 dark:text-white block">
-                        I authorize Queueless Clinical OS to register an AutoPay recurring mandate via Cashfree Payments / Global Gateway.
-                      </strong>
-                      <span className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed block mt-1">
-                        <strong>₹0 / $0 charged today</strong> for your 14-day free hospital pilot. If you continue after Day 14, your chosen plan ({selectedPlan.name} • {selectedCurrency.symbol}{totalAmount.toLocaleString()} / {billingCycle === 'ANNUAL' ? 'year' : 'month'}) will auto-renew via Cashfree UPI AutoPay (or Card Mandate). You can cancel anytime before Day 14 in 1 click from your Director Admin Settings with zero penalty.
-                      </span>
-                    </label>
-                  </div>
-
-                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200/80 dark:border-amber-800/80 text-[10px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Strict Token Expiration Policy:</strong> Token credits are valid strictly during each active 30-day billing cycle and do not stack or roll over.
-                    </span>
-                  </div>
-                </div>
-
-                {/* Trust Guarantees */}
-                <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                  <span className="flex items-center gap-1 text-emerald-600 font-bold">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>14-Day 100% Free Pilot • Cancel Anytime</span>
+                  <span className="shrink-0 self-start sm:self-center px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase border border-emerald-200 dark:border-emerald-800 whitespace-nowrap">
+                    Live Gateway
                   </span>
-                  <span>Instant Cashfree AutoPay Setup</span>
-                  <span>Direct Founder Mandate</span>
                 </div>
+
+                {/* Consent Checkbox */}
+                <label
+                  htmlFor="autopayConsent"
+                  className={`flex items-start gap-3 p-4 rounded-2xl border transition-all cursor-pointer select-none ${
+                    !autopayConsent && errorMsg
+                      ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 ring-2 ring-rose-500/20'
+                      : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-300'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    id="autopayConsent"
+                    checked={autopayConsent}
+                    onChange={(e) => {
+                      setAutopayConsent(e.target.checked);
+                      if (e.target.checked && errorMsg) setErrorMsg(null);
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                  />
+                  <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                    <strong className="text-slate-950 dark:text-white block">
+                      I authorize Queueless Clinical OS to process my {selectedPlan.name} subscription via Dodo Payments.
+                    </strong>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed block">
+                      Includes 14-day pilot guarantee and instant workspace activation. Token credits apply per active 30-day billing cycle and do not roll over.
+                    </span>
+                  </div>
+                </label>
 
                 {/* Submit Action */}
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => setCurrentStep(3)}
-                    className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
+                    className="text-xs font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center justify-center gap-1.5 cursor-pointer py-2"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     <span>Back to Plan Selection</span>
@@ -1722,15 +1617,13 @@ export const HospitalOnboarding: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isProcessing}
-                    className="px-8 py-4 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs rounded-xl shadow-lg shadow-emerald-500/25 transition-all flex items-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
+                    className="px-7 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
                   >
                     <Zap className="w-4 h-4 fill-white" />
                     <span>
                       {isProcessing
-                        ? 'Registering Cashfree AutoPay Mandate & Provisioning...'
-                        : paymentMode === 'UPI'
-                          ? `Authorize via Cashfree UPI AutoPay (Pay ${selectedCurrency.symbol}0 Today) ➔`
-                          : `Authorize Card AutoPay & Start 14-Day Free Pilot (Pay ${selectedCurrency.symbol}0 Today) ➔`}
+                        ? 'Opening Dodo Payments Live Checkout...'
+                        : `Proceed to Dodo Payments (${selectedCurrency.symbol}${totalAmount.toLocaleString()}) →`}
                     </span>
                   </button>
                 </div>

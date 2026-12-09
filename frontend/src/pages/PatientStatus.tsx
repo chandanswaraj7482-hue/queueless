@@ -603,12 +603,25 @@ export const PatientStatus: React.FC = () => {
 
 
 
-  // Automatic verification if returning from Cashfree redirect with order_id
+  // Automatic verification if returning from Dodo Payments or Cashfree redirect
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const dodoOrderId = params.get('dodo_order_id');
     const orderId = params.get('order_id');
     const entryId = params.get('entry_id');
-    if (orderId) {
+    if (dodoOrderId) {
+      fetch(`${API_BASE_URL}/api/v1/payments/dodo/verify/${dodoOrderId}${entryId ? `?entry_id=${entryId}` : ''}`)
+        .then((res) => res.json())
+        .then((verifyData) => {
+          if (verifyData.success) {
+            setJustUnlocked(true);
+            playClinicChime();
+            fetchStatus();
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+        })
+        .catch(() => {});
+    } else if (orderId) {
       fetch(`${API_BASE_URL}/api/v1/payments/cashfree-verify/${orderId}${entryId ? `?entry_id=${entryId}` : ''}`)
         .then((res) => res.json())
         .then((verifyData) => {

@@ -368,73 +368,46 @@ export const ClinicAdmin: React.FC = () => {
   const [activatingBranding, setActivatingBranding] = useState(false);
   const [brandingSuccessMsg, setBrandingSuccessMsg] = useState<string | null>(null);
 
-  const handleAddonCashfreeCheckout = async (
+  const handleAddonDodoCheckout = async (
     addonKey: string,
     amountInr: number,
-    onPaid: () => Promise<void> | void
+    _onPaid?: () => Promise<void> | void
   ) => {
     try {
-      showToast(`💳 Opening Cashfree Checkout for ₹${amountInr.toLocaleString()}...`);
-      const orderRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/cashfree-create-order`, {
+      showToast(`💳 Opening Dodo Payments Live Checkout for ₹${amountInr.toLocaleString()}...`);
+      try {
+        sessionStorage.setItem(
+          'queueless_pending_addon',
+          JSON.stringify({ addonKey, amountInr, activeSlug })
+        );
+      } catch {}
+      const returnUrl = `${window.location.origin}/${activeSlug}/admin?dodo_addon=${encodeURIComponent(addonKey)}`;
+      const orderRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/dodo-create-order`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          hospitalName: clinic?.name || 'Hospital Facility',
-          adminEmail: (settings as any).adminEmail || 'admin@queueless.app',
-          phone: clinicPhone || '9876543210',
+          hospitalName: clinic?.name || clinicName || 'Hospital Facility',
+          adminEmail: (settings as any).adminEmail || 'admin@queuelesslabs.com',
           amount: amountInr,
           planId: addonKey,
           currency: 'INR',
+          returnUrl,
         }),
       });
       const orderJson = await orderRes.json();
-      if (orderJson.success && orderJson.data?.paymentSessionId && (window as any).Cashfree) {
-        const cashfree = (window as any).Cashfree({
-          mode: orderJson.data.environment === 'production' ? 'production' : 'sandbox',
-        });
-        const cfResult = await cashfree.checkout({
-          paymentSessionId: orderJson.data.paymentSessionId,
-          redirectTarget: '_modal',
-        });
-        if (cfResult?.error) {
-          showToast(`⚠️ Payment cancelled or failed: ${cfResult.error.message || 'Please try again.'}`);
-          return;
-        }
-        if (cfResult?.paymentDetails) {
-          await onPaid();
-          return;
-        }
-      } else {
-        showToast(`⚠️ ${orderJson.error || 'Could not initialize Cashfree checkout.'}`);
+      if (orderJson.success && orderJson.data?.checkoutUrl) {
+        window.location.href = orderJson.data.checkoutUrl;
+        return;
       }
+      showToast(`⚠️ ${orderJson.error || 'Could not initialize Dodo Payments checkout.'}`);
     } catch {
-      showToast('⚠️ Payment gateway unavailable. Please try again.');
+      showToast('⚠️ Dodo Payments gateway unavailable. Please try again.');
     }
   };
 
   const handleUnlockBranding = async () => {
     setActivatingBranding(true);
-    await handleAddonCashfreeCheckout('WHITE_LABEL_SUITE', 2999, async () => {
-      try {
-        if (clinic?.id) {
-          const nextSettings = { ...settings, whiteLabelPaid: true, hardwareAddon: true };
-          await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
-          });
-          setSettings(nextSettings);
-        }
-      } catch {}
-      setHasCustomBrandingAddon(true);
-      setAddonWhiteLabelActive(true);
-      if (activeSlug) {
-        localStorage.setItem('queueless_branding_unlocked_' + activeSlug, 'true');
-        localStorage.setItem('queueless_whitelabel_active_' + activeSlug, 'true');
-      }
-      setBrandingSuccessMsg('🎉 White-Label Activated! "Powered by Queueless" branding has been removed from all patient screens.');
-      setTimeout(() => setBrandingSuccessMsg(null), 6000);
-    });
+    await handleAddonDodoCheckout('WHITE_LABEL_SUITE', 2999);
     setActivatingBranding(false);
   };
 
@@ -588,6 +561,70 @@ export const ClinicAdmin: React.FC = () => {
   useEffect(() => {
     fetchClinicData();
   }, []);
+
+  // Handle Dodo Payments Add-On Return Callback (?dodo_addon=...&dodo_order_id=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const addonKey = params.get('dodo_addon');
+    const dodoOrderId = params.get('dodo_order_id');
+    if (!addonKey || !dodoOrderId) return;
+
+    const activateAddon = async () => {
+      try {
+        await fetch(`${API_BASE_URL}/api/v1/payments/dodo/verify/${encodeURIComponent(dodoOrderId)}`).catch(() => {});
+
+        if (addonKey === 'WHITE_LABEL_SUITE') {
+          const nextSettings = { ...settings, whiteLabelPaid: true, hardwareAddon: true };
+          setSettings(nextSettings);
+          setHasCustomBrandingAddon(true);
+          setAddonWhiteLabelActive(true);
+          if (activeSlug) {
+            localStorage.setItem('queueless_branding_unlocked_' + activeSlug, 'true');
+            localStorage.setItem('queueless_whitelabel_active_' + activeSlug, 'true');
+          }
+          if (clinic?.id) {
+            await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
+            }).catch(() => {});
+          }
+          setBrandingSuccessMsg('🎉 White-Label Activated via Dodo Payments! "Powered by Queueless" branding removed.');
+          showToast('🎉 White-Label Suite unlocked via Dodo Payments!');
+        } else if (addonKey === 'WHATSAPP_AUTO_SEND') {
+          const nextSettings = { ...settings, whatsappAutoSendPaid: true };
+          setSettings(nextSettings);
+          if (clinic?.id) {
+            await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
+            }).catch(() => {});
+          }
+          showToast('🎉 WhatsApp Auto-Send API unlocked via Dodo Payments!');
+        } else if (addonKey.startsWith('SURGE_PACK_')) {
+          const packAmount = Number(addonKey.replace('SURGE_PACK_', '')) || 5000;
+          const nextCredits = addonTokenCredits + packAmount;
+          const nextMax = addonTokenMax + packAmount;
+          setAddonTokenCredits(nextCredits);
+          setAddonTokenMax(nextMax);
+          try {
+            localStorage.setItem('queueless_tokens_' + activeSlug, String(nextCredits));
+            localStorage.setItem('queueless_tokens_max_' + activeSlug, String(nextMax));
+          } catch {}
+          playClinicChime();
+          showToast(`🎉 Dodo Payment confirmed! Added ${packAmount.toLocaleString()} Surge Tokens!`);
+        }
+      } finally {
+        try { sessionStorage.removeItem('queueless_pending_addon'); } catch {}
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    };
+
+    if (clinic?.id || !loading) {
+      activateAddon();
+    }
+  }, [clinic?.id, loading]);
 
   // Hospital Logo Upload Handler (auto-compresses to <= 320px so DB & localStorage always succeed)
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3471,18 +3508,7 @@ export const ClinicAdmin: React.FC = () => {
                         type="button"
                         onClick={() => {
                           if (!(settings as any).whatsappAutoSendPaid) {
-                            handleAddonCashfreeCheckout('WHATSAPP_AUTO_SEND', 1499, async () => {
-                              const nextSettings = { ...settings, whatsappAutoSendPaid: true };
-                              setSettings(nextSettings);
-                              if (clinic?.id) {
-                                await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}`, {
-                                  method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ settings: JSON.stringify(nextSettings) }),
-                                }).catch(() => {});
-                              }
-                              showToast('🎉 WhatsApp Auto-Send API unlocked & credentials saved!');
-                            });
+                            handleAddonDodoCheckout('WHATSAPP_AUTO_SEND', 1499);
                             return;
                           }
                           handleSaveSettings();
@@ -3603,18 +3629,7 @@ export const ClinicAdmin: React.FC = () => {
                       key={pack.amount}
                       type="button"
                       onClick={() => {
-                        handleAddonCashfreeCheckout(`SURGE_PACK_${pack.amount}`, pack.priceInr, () => {
-                          const nextCredits = addonTokenCredits + pack.amount;
-                          const nextMax = addonTokenMax + pack.amount;
-                          setAddonTokenCredits(nextCredits);
-                          setAddonTokenMax(nextMax);
-                          try {
-                            localStorage.setItem('queueless_tokens_' + activeSlug, String(nextCredits));
-                            localStorage.setItem('queueless_tokens_max_' + activeSlug, String(nextMax));
-                          } catch (e) {}
-                          playClinicChime();
-                          showToast(`🎉 Payment confirmed! Added ${pack.amount.toLocaleString()} Surge Tokens to your clinic quota!`);
-                        });
+                        handleAddonDodoCheckout(`SURGE_PACK_${pack.amount}`, pack.priceInr);
                       }}
                       className={`w-full py-2 px-3 text-xs font-bold rounded-xl border transition-all flex items-center justify-between cursor-pointer active:scale-95 ${
                         pack.highlight

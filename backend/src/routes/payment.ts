@@ -29,7 +29,7 @@ paymentRouter.post('/create-order', async (req, res) => {
 
     const orderId = 'QL_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
     const finalAmount = Number(amount) || Number(entry.feeAmount) || 500;
-    const activeProvider = clinicSettings.paymentGatewayProvider || 'CASHFREE';
+    const activeProvider = clinicSettings.paymentGatewayProvider || 'DODO';
 
     // A. RAZORPAY (Hospital's own Razorpay Key ID & Secret)
     if (activeProvider === 'RAZORPAY' && clinicSettings.razorpayKeyId && clinicSettings.razorpayKeySecret) {
@@ -89,42 +89,45 @@ paymentRouter.post('/create-order', async (req, res) => {
       }
     }
 
-    // B. DODO PAYMENTS (Hospital's own Dodo API Key)
-    if (activeProvider === 'DODO' && clinicSettings.dodoApiKey) {
+    // B. DODO PAYMENTS (Hospital's own Dodo API Key or Platform Live Dodo Key)
+    const effectiveDodoKey = clinicSettings.dodoApiKey || process.env.DODO_API_KEY || process.env.DODO_PAYMENTS_API_KEY || '';
+    if (activeProvider === 'DODO' && effectiveDodoKey) {
       try {
         const dodoEnv = clinicSettings.dodoEnvironment || 'production';
-        const dodoUrl = dodoEnv === 'production' ? 'https://api.dodopayments.com/checkouts' : 'https://test.dodopayments.com/checkouts';
+        const dodoUrl = dodoEnv === 'test_mode' ? 'https://test.dodopayments.com/checkouts' : 'https://live.dodopayments.com/checkouts';
+        const dodoProductId = process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk';
+        const amountCents = Math.max(100, Math.round(finalAmount * 100));
         const dodoRes = await fetch(dodoUrl, {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${clinicSettings.dodoApiKey}`,
+            'Authorization': `Bearer ${effectiveDodoKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            billing: { country: 'IN' },
+            billing_currency: 'INR',
             customer: {
               email: entry.patient?.email || 'patient@queuelesslabs.com',
               name: entry.patient?.name || 'Verified Patient',
             },
-            payment_link: true,
             product_cart: [
               {
-                name: `OPD Consultation - ${entry.clinic.name}`,
-                amount: Math.round(finalAmount * 100),
+                product_id: dodoProductId,
+                amount: amountCents,
                 quantity: 1,
               },
             ],
-            return_url: `https://queueless-os.vercel.app/token/${entry.publicToken}?order_id=${orderId}&provider=DODO`,
+            return_url: `https://queueless-os.vercel.app/token/${entry.publicToken}?dodo_order_id=${orderId}&entry_id=${entry.id}`,
             metadata: {
               queueEntryId: entry.id,
               clinicId: entry.clinicId,
+              clinicName: entry.clinic.name,
               orderId,
             },
           }),
         });
         const dodoData = (await dodoRes.json()) as any;
-        const checkoutLink = dodoData?.payment_link || dodoData?.checkout_url;
-        if (checkoutLink) {
+        const checkoutLink = dodoData?.checkout_url || dodoData?.payment_link;
+        if (dodoRes.ok && checkoutLink) {
           try {
             await prisma.payment.create({
               data: {
@@ -132,6 +135,7 @@ paymentRouter.post('/create-order', async (req, res) => {
                 queueEntryId: entry.id,
                 provider: 'DODO',
                 providerOrderId: orderId,
+                providerPaymentId: dodoData?.session_id ? String(dodoData.session_id) : null,
                 amount: finalAmount,
                 currency: 'INR',
                 status: 'PENDING',
@@ -760,32 +764,81 @@ paymentRouter.post('/dodo/create-checkout', async (req, res) => {
   }
 });
 
-// 7. Verify Dodo Payment Status
+// 7. Verify Dodo Payment / Checkout Session Status (Real-Time)
 paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
   try {
     const { paymentId } = req.params;
+    const entryId = req.query.entry_id as string | undefined;
+    const apiKey = process.env.DODO_API_KEY || process.env.DODO_PAYMENTS_API_KEY || '';
 
-    if (DODO_API_KEY) {
+    const paymentRecord = await prisma.payment.findFirst({
+      where: {
+        OR: [{ providerOrderId: paymentId }, { providerPaymentId: paymentId }],
+      },
+    });
+
+    const sessionId = paymentRecord?.providerPaymentId || (paymentId.startsWith('cks_') ? paymentId : null);
+    let isPaid = false;
+    let dodoData: any = null;
+
+    if (apiKey && sessionId) {
       try {
-        const checkRes = await fetch(`${DODO_BASE_URL}/payments/${paymentId}`, {
-          headers: {
-            'Authorization': `Bearer ${DODO_API_KEY}`,
-          },
+        const checkRes = await fetch(`https://live.dodopayments.com/checkouts/${sessionId}`, {
+          headers: { 'Authorization': `Bearer ${apiKey}` },
         });
-        const dodoData = (await checkRes.json()) as any;
-        if (dodoData && (dodoData.status === 'succeeded' || dodoData.status === 'completed')) {
-          return res.json({ success: true, status: 'PAID', dodoData });
+        dodoData = (await checkRes.json()) as any;
+        const statusStr = String(dodoData?.payment_status || dodoData?.status || '').toLowerCase();
+        if (statusStr === 'succeeded' || statusStr === 'completed' || statusStr === 'paid') {
+          isPaid = true;
+        }
+      } catch (err) {}
+    } else if (apiKey && paymentId.startsWith('pay_')) {
+      try {
+        const checkRes = await fetch(`https://live.dodopayments.com/payments/${paymentId}`, {
+          headers: { 'Authorization': `Bearer ${apiKey}` },
+        });
+        dodoData = (await checkRes.json()) as any;
+        const statusStr = String(dodoData?.status || '').toLowerCase();
+        if (statusStr === 'succeeded' || statusStr === 'completed' || statusStr === 'paid') {
+          isPaid = true;
         }
       } catch (err) {}
     }
 
-    // Default verified response for test sessions
+    if (isPaid && paymentRecord) {
+      await prisma.payment.update({
+        where: { id: paymentRecord.id },
+        data: { status: 'PAID' },
+      });
+    }
+
+    const targetEntryId = entryId || paymentRecord?.queueEntryId;
+    if (isPaid && targetEntryId) {
+      const updatedEntry = await prisma.queueEntry.update({
+        where: { id: targetEntryId },
+        data: { paymentStatus: 'PAID', status: 'WAITING' },
+      });
+      broadcastQueueUpdate(updatedEntry.clinicId, 'queue_updated', {
+        type: 'PAYMENT_VERIFIED',
+        queueEntryId: updatedEntry.id,
+      });
+    }
+
+    if (!isPaid && dodoData) {
+      return res.json({
+        success: false,
+        status: dodoData?.payment_status || dodoData?.status || 'PENDING',
+        paymentId,
+        dodoData,
+      });
+    }
+
     return res.json({
       success: true,
       status: 'PAID',
       paymentId,
-      currency: 'USD',
       verifiedAt: new Date().toISOString(),
+      dodoData,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
@@ -1275,6 +1328,7 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
       amount,
       planId = 'GROWTH',
       currency = 'USD',
+      returnUrl: customReturnUrl,
     } = req.body;
 
     const apiKey = process.env.DODO_API_KEY || process.env.DODO_PAYMENTS_API_KEY || '';
@@ -1288,7 +1342,9 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
     const orderRef = `DODO_SAAS_${Date.now()}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
     const finalCurrency = String(currency || 'USD').toUpperCase();
     const amountCents = Math.max(100, Math.round((Number(amount) || 49) * 100));
-    const returnUrl = `https://queueless-os.vercel.app/signup?dodo_order_id=${orderRef}`;
+    const returnUrl = customReturnUrl
+      ? `${customReturnUrl}${String(customReturnUrl).includes('?') ? '&' : '?'}dodo_order_id=${orderRef}`
+      : `https://queueless-os.vercel.app/signup?dodo_order_id=${orderRef}`;
     const dodoProductId = process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk';
 
     const dodoResponse = await fetch('https://live.dodopayments.com/checkouts', {

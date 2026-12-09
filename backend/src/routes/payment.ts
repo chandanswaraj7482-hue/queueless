@@ -793,10 +793,42 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
 });
 
 // 8. Dodo Payments Webhook Receiver
-paymentRouter.post('/dodo/webhook', async (req, res) => {
+paymentRouter.post('/dodo/webhook', async (req: any, res) => {
   try {
+    const webhookSecret = process.env.DODO_WEBHOOK_SECRET || '';
+    if (webhookSecret) {
+      const webhookId = req.header('webhook-id') || '';
+      const webhookTimestamp = req.header('webhook-timestamp') || '';
+      const webhookSignature = req.header('webhook-signature') || '';
+      const rawBody = req.rawBody || JSON.stringify(req.body);
+
+      if (!webhookId || !webhookTimestamp || !webhookSignature) {
+        return res.status(401).json({ success: false, error: 'Missing webhook signature headers' });
+      }
+
+      const tsNum = Number(webhookTimestamp);
+      if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
+        return res.status(401).json({ success: false, error: 'Stale or invalid webhook timestamp' });
+      }
+
+      const secretBytes = Buffer.from(webhookSecret.replace(/^whsec_/, ''), 'base64');
+      const signedContent = `${webhookId}.${webhookTimestamp}.${rawBody}`;
+      const expectedSig = crypto.createHmac('sha256', secretBytes).update(signedContent).digest('base64');
+      const expectedBuf = Buffer.from(expectedSig, 'utf8');
+
+      const candidates = webhookSignature.split(' ').map((part: string) => part.split(',')[1]).filter(Boolean);
+      const isValid = candidates.some((sig: string) => {
+        const sigBuf = Buffer.from(sig, 'utf8');
+        return sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
+      });
+
+      if (!isValid) {
+        return res.status(401).json({ success: false, error: 'Invalid webhook signature' });
+      }
+    }
+
     const event = req.body;
-    console.log('[Dodo Webhook Received]:', event?.type || 'EVENT', event?.data?.id);
+    console.log('[Dodo Webhook Verified]:', event?.type || 'EVENT', event?.data?.id);
 
     // Handles payment.succeeded or subscription.active
     const metadata = event?.data?.metadata || {};

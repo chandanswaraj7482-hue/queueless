@@ -40,7 +40,12 @@ initSocket(server);
 
 app.use(securityHeadersMiddleware);
 app.use(cors(corsPolicy));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({
+  limit: '5mb',
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf.toString('utf8');
+  },
+}));
 
 // Layer 4: Deep WAF Inspection on all incoming HTTP requests
 app.use(wafInspectionMiddleware);

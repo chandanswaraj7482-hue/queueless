@@ -1231,3 +1231,84 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
     return res.status(500).json({ success: false, error: error.message });
   }
 });
+
+// ============================================================================
+// SAAS SUBSCRIPTION CHECKOUT VIA LIVE DODO PAYMENTS (GLOBAL / USD / NON-INR)
+// ============================================================================
+paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
+  try {
+    const {
+      hospitalName = 'Hospital Facility',
+      adminEmail = 'admin@queuelesslabs.com',
+      amount,
+      planId = 'GROWTH',
+      currency = 'USD',
+    } = req.body;
+
+    const apiKey = process.env.DODO_API_KEY || process.env.DODO_PAYMENTS_API_KEY || '';
+    if (!apiKey) {
+      return res.status(500).json({
+        success: false,
+        error: 'DODO_API_KEY is not configured on the server.',
+      });
+    }
+
+    const orderRef = `DODO_SAAS_${Date.now()}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    const finalCurrency = String(currency || 'USD').toUpperCase();
+    const amountCents = Math.max(100, Math.round((Number(amount) || 49) * 100));
+    const returnUrl = `https://queueless-os.vercel.app/signup?dodo_order_id=${orderRef}`;
+
+    const dodoResponse = await fetch('https://api.dodopayments.com/checkouts', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        billing: { country: 'US' },
+        billing_currency: finalCurrency,
+        customer: {
+          email: String(adminEmail || 'admin@queuelesslabs.com').trim(),
+          name: String(hospitalName || 'Hospital Facility').trim(),
+        },
+        payment_link: true,
+        product_cart: [
+          {
+            name: `Queueless OS ${planId} Plan`,
+            amount: amountCents,
+            quantity: 1,
+          },
+        ],
+        return_url: returnUrl,
+        metadata: {
+          orderRef,
+          planId: String(planId),
+          hospitalName: String(hospitalName),
+          source: 'SAAS_ONBOARDING',
+        },
+      }),
+    });
+
+    const dodoData = (await dodoResponse.json()) as any;
+    const checkoutUrl = dodoData?.checkout_url || dodoData?.payment_link;
+
+    if (dodoResponse.ok && checkoutUrl) {
+      return res.json({
+        success: true,
+        data: {
+          checkoutUrl,
+          sessionId: dodoData?.session_id || dodoData?.payment_id || orderRef,
+          orderRef,
+        },
+      });
+    }
+
+    return res.status(dodoResponse.status || 400).json({
+      success: false,
+      error: dodoData?.message || dodoData?.error || 'Dodo Payments checkout creation failed',
+      details: dodoData,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});

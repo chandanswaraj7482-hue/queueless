@@ -236,9 +236,9 @@ export const HospitalOnboarding: React.FC = () => {
     }
   };
 
-  // Handle Official Cashfree Return Callback (?cf_order_id=...&cf_status=success)
+  // Handle Official Cashfree or Dodo Payments Return Callback (?cf_order_id=... or ?dodo_order_id=...)
   useEffect(() => {
-    const cfOrderId = searchParams.get('cf_order_id');
+    const cfOrderId = searchParams.get('cf_order_id') || searchParams.get('dodo_order_id');
     const pendingRaw = typeof window !== 'undefined' ? sessionStorage.getItem('queueless_pending_onboarding') : null;
     if (!cfOrderId || !pendingRaw) return;
 
@@ -562,7 +562,65 @@ export const HospitalOnboarding: React.FC = () => {
       return;
     }
 
-    // Launch Official Cashfree Payments Checkout Popup (_modal) for both UPI & Card
+    // Launch Dodo Payments Live Checkout for Global / Non-INR currencies
+    if (currencyCode !== 'INR' || paymentGateway === 'DODOPAYMENTS') {
+      setIsProcessing(true);
+      setErrorMsg(null);
+      try {
+        sessionStorage.setItem(
+          'queueless_pending_onboarding',
+          JSON.stringify({
+            hospitalName,
+            slug,
+            address,
+            city,
+            phone,
+            adminEmail,
+            adminPassword,
+            receptionPin,
+            doctorPin,
+            doctorCabinSlug,
+            initialDoctorName,
+            initialDoctorSpecialty,
+            initialDoctorRoom,
+            planId: selectedPlan.id,
+            billingCycle,
+            currencyCode,
+            hardwareAddon,
+            whatsappAddon,
+            tokenSurgeAddon,
+            totalAmount,
+          })
+        );
+
+        const dodoRes = await fetch(`${API_BASE_URL}/api/v1/payments/saas/dodo-create-order`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            hospitalName: hospitalName.trim() || 'Hospital Facility',
+            adminEmail: adminEmail.trim(),
+            amount: Math.max(1, totalAmount),
+            planId: selectedPlan.id,
+            currency: currencyCode,
+          }),
+        });
+        const dodoJson = await dodoRes.json();
+        if (dodoJson.success && dodoJson.data?.checkoutUrl) {
+          window.location.href = dodoJson.data.checkoutUrl;
+          return;
+        } else {
+          setErrorMsg(dodoJson.error || 'Could not initiate Dodo Payments checkout.');
+          setIsProcessing(false);
+          return;
+        }
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Dodo Payments gateway error.');
+        setIsProcessing(false);
+        return;
+      }
+    }
+
+    // Launch Official Cashfree Payments Checkout Popup (_modal) for both UPI & Card (INR)
     if (true) {
       setIsProcessing(true);
       setErrorMsg(null);

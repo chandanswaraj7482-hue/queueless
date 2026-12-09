@@ -1326,7 +1326,8 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
       hospitalName = 'Hospital Facility',
       adminEmail = 'admin@queuelesslabs.com',
       amount,
-      planId = 'GROWTH',
+      planId = 'GROWTH_OPD',
+      billingCycle = 'MONTHLY',
       currency = 'USD',
       returnUrl: customReturnUrl,
     } = req.body;
@@ -1345,7 +1346,49 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
     const returnUrl = customReturnUrl
       ? `${customReturnUrl}${String(customReturnUrl).includes('?') ? '&' : '?'}dodo_order_id=${orderRef}`
       : `https://queueless-os.vercel.app/signup?dodo_order_id=${orderRef}`;
-    const dodoProductId = process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk';
+
+    // Map SaaS subscription plans to 14-Day Free Trial Recurring Subscription Products
+    const upperPlan = String(planId || '').toUpperCase();
+    const upperCycle = String(billingCycle || 'MONTHLY').toUpperCase();
+    const RECURRING_PLAN_PRODUCTS: Record<string, string> = {
+      'STARTER_MONTHLY': 'pdt_0NtiZg4nUhgeP9huoSHSP',
+      'STARTER_ANNUAL': 'pdt_0NtiZos4nQP7oPbYtm9Zf',
+      'GROWTH_OPD_MONTHLY': 'pdt_0NtiZp0sFFmBhJ5MyJXA6',
+      'GROWTH_OPD_ANNUAL': 'pdt_0NtiZpIeSRYz2XRTR3JKC',
+      'ENTERPRISE_MONTHLY': 'pdt_0NtiZpOOIkuIikuq2mGlM',
+      'ENTERPRISE_ANNUAL': 'pdt_0NtiZpOOIkuIikuq2mGlM',
+    };
+    const recurringProductId = !customReturnUrl
+      ? RECURRING_PLAN_PRODUCTS[`${upperPlan}_${upperCycle}`]
+      : undefined;
+
+    const dodoPayload: any = {
+      customer: {
+        email: String(adminEmail || 'admin@queuelesslabs.com').trim(),
+        name: String(hospitalName || 'Hospital Facility').trim(),
+      },
+      product_cart: recurringProductId
+        ? [{ product_id: recurringProductId, quantity: 1 }]
+        : [
+            {
+              product_id: process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk',
+              amount: amountCents,
+              quantity: 1,
+            },
+          ],
+      return_url: returnUrl,
+      metadata: {
+        orderRef,
+        planId: String(planId),
+        billingCycle: upperCycle,
+        hospitalName: String(hospitalName),
+        source: customReturnUrl ? 'CLINIC_ADDON' : 'SAAS_SUBSCRIPTION',
+      },
+    };
+
+    if (!recurringProductId) {
+      dodoPayload.billing_currency = finalCurrency;
+    }
 
     const dodoResponse = await fetch('https://live.dodopayments.com/checkouts', {
       method: 'POST',
@@ -1353,27 +1396,7 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        billing_currency: finalCurrency,
-        customer: {
-          email: String(adminEmail || 'admin@queuelesslabs.com').trim(),
-          name: String(hospitalName || 'Hospital Facility').trim(),
-        },
-        product_cart: [
-          {
-            product_id: dodoProductId,
-            amount: amountCents,
-            quantity: 1,
-          },
-        ],
-        return_url: returnUrl,
-        metadata: {
-          orderRef,
-          planId: String(planId),
-          hospitalName: String(hospitalName),
-          source: 'SAAS_ONBOARDING',
-        },
-      }),
+      body: JSON.stringify(dodoPayload),
     });
 
     const dodoData = (await dodoResponse.json()) as any;

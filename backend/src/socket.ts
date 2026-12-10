@@ -200,7 +200,22 @@ function emitLocal(clinicId: string, event: string, data?: any) {
 // (±60 s) and replays, then emits to the clinic's rooms exactly like a local event.
 // ---------------------------------------------------------------------------
 const RELAY_PATH = '/internal/socket-relay';
-const relaySecret = () => String(process.env.SOCKET_RELAY_SECRET || '');
+// An explicit SOCKET_RELAY_SECRET wins. Otherwise both hosts derive the same key from the
+// direct DATABASE_URL they already share (it is itself a full-access secret), so the bridge
+// works without pasting a second secret into every dashboard.
+let cachedRelaySecret: string | null = null;
+const relaySecret = (): string => {
+  if (cachedRelaySecret !== null) return cachedRelaySecret;
+  const explicit = String(process.env.SOCKET_RELAY_SECRET || '');
+  const db = String(process.env.DATABASE_URL || '');
+  cachedRelaySecret =
+    explicit.length >= 32
+      ? explicit
+      : db
+      ? crypto.createHash('sha256').update('queueless-relay-v1:' + db).digest('hex')
+      : '';
+  return cachedRelaySecret;
+};
 const relayTarget = () => String(process.env.SOCKET_RELAY_URL || '').replace(/\/+$/, '');
 const pendingRelays = new Set<Promise<void>>();
 let warnedNoRelay = false;

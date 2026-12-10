@@ -1927,7 +1927,7 @@ export const FounderDashboard: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-slate-600 mt-0.5 leading-relaxed">
-                    You have master control to toggle plans, enable/disable multi-cabin voice announcements, Cashfree UPI gateway, WhatsApp alerts, and ABDM bridges for every hospital in India.
+                    You have master control to toggle plans, enable/disable multi-cabin voice announcements, online payments (Dodo), WhatsApp alerts, and ABDM bridges for every hospital in India.
                   </p>
                 </div>
               </div>
@@ -1980,7 +1980,7 @@ export const FounderDashboard: React.FC = () => {
                           🔊 Bilingual Voice
                         </span>
                         <span className="text-[10px] bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-medium">
-                          💳 Cashfree UPI
+                          💳 Online payments
                         </span>
                         <span className="text-[10px] bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-medium">
                           💬 WhatsApp
@@ -3653,7 +3653,7 @@ export const FounderDashboard: React.FC = () => {
                 <div className="space-y-2 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
                   {[
                     { key: 'multiCabinVoice', label: 'Bilingual Multi-Cabin Voice Chime', desc: 'Announces Hindi + English on TV display', icon: '🔊' },
-                    { key: 'cashfreePayment', label: 'Cashfree Production Gateway & Hosted UPI', desc: '1-click PhonePe, GPay, Paytm collections', icon: '💳' },
+                    { key: 'cashfreePayment', label: 'Online payments (Dodo Payments)', desc: 'UPI and card checkout for patient fees', icon: '💳' },
                     { key: 'whatsappAlerts', label: 'Meta WhatsApp / Fast2SMS Notifications', desc: 'Direct patient WhatsApp token alerts', icon: '📲' },
                     { key: 'abdmBridge', label: 'ABDM M1/M2 Bridge (National Health ID)', desc: 'Government Ayushman Bharat ABHA card scan', icon: '🏥' },
                     { key: 'customDomain', label: 'Custom White-Label CNAME Domain', desc: 'Map opd.hospital.com directly to Queueless', icon: '🌐' },

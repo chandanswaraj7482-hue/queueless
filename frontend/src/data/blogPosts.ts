@@ -455,7 +455,7 @@ export const BLOG_POSTS: BlogPost[] = [
       'Strict Cash Gatekeeping prevents doctors from calling patients until the reception ledger confirms fee payment.',
       'Real-time cash ledger syncs with founder dashboard every 3 seconds for instant daily reconciliation.'
     ],
-    tags: ['Revenue Protection', 'Cashfree UPI', 'Hospital Finance', 'OPD Billing Audit'],
+    tags: ['Revenue Protection', 'UPI Payments', 'Hospital Finance', 'OPD Billing Audit'],
     contentHtml: `
       <h2>The Hidden Drain on Hospital Revenue</h2>
       <p>In high-volume OPD environments seeing 200+ patients daily, cash desk reconciliation is notoriously error-prone. Staff give informal credit, pocket cash for unregistered walk-ins, or misclassify paid visits as free follow-ups. Financial audits reveal that up to <strong>14% of outpatient consultation revenue</strong> is lost to operational friction and pilferage.</p>
@@ -469,7 +469,7 @@ export const BLOG_POSTS: BlogPost[] = [
       </ul>
 
       <h2>Direct-to-Bank UPI Counter QR</h2>
-      <p>By integrating dynamic UPI QR codes powered by Cashfree and standard banking rails, patients pay directly to the hospital's registered current account. Counter staff never touch physical notes, elimination reconciliation disputes, counterfeit currency risk, and manual bank deposits.</p>
+      <p>By integrating dynamic UPI QR codes on standard UPI banking rails, patients pay directly to the hospital's registered current account. Counter staff never touch physical notes, elimination reconciliation disputes, counterfeit currency risk, and manual bank deposits.</p>
     `,
   },
   {
@@ -948,7 +948,7 @@ export const BLOG_POSTS: BlogPost[] = [
       'Long unmanaged queues cause an estimated 14% of walk-in patients to abandon consultation and visit competing clinics.',
       'Instant UPI payment integration and tamper-proof digital ledgers provide hospital directors 100% financial transparency.'
     ],
-    tags: ['Hospital Revenue', 'Financial Audit', 'Cashfree UPI', 'Healthcare Economics', 'Practice Management'],
+    tags: ['Hospital Revenue', 'Financial Audit', 'UPI Payments', 'Healthcare Economics', 'Practice Management'],
     contentHtml: `
       <h2>Where Does OPD Revenue Disappear?</h2>
       <p>In a bustling outpatient facility managing 150 to 400 patients daily, operational chaos creates numerous blind spots for financial leakage. Our clinical financial audits across 50+ healthcare facilities reveal three recurring culprits:</p>

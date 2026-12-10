@@ -104,7 +104,7 @@ interface ClinicSettings {
   autoRouteSameDoctor?: boolean;
   priorityFollowUp?: boolean;
   // Hospital Direct Bank & Payment Gateway Settings
-  paymentGatewayProvider?: 'CASHFREE' | 'DIRECT_UPI' | 'RAZORPAY' | 'DODO';
+  paymentGatewayProvider?: 'CASHFREE' | 'DIRECT_UPI' | 'RAZORPAY' | 'DODO'; // CASHFREE: legacy, treated as DODO
   cashfreeAppId?: string;
   cashfreeSecretKey?: string;
   razorpayKeyId?: string;
@@ -133,7 +133,7 @@ export const ClinicAdmin: React.FC = () => {
   const [downloading, setDownloading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Add-Ons & Upgrades Hub State (Paid features default to false until Cashfree payment succeeds)
+  // Add-Ons & Upgrades Hub State (Paid features default to false until the Dodo payment succeeds)
   const [addonWhiteLabelActive, setAddonWhiteLabelActive] = useState<boolean>(() => {
     return localStorage.getItem('queueless_branding_unlocked_' + activeSlug) === 'true';
   });
@@ -2279,7 +2279,7 @@ export const ClinicAdmin: React.FC = () => {
             <div className="p-3.5 bg-slate-950/70 rounded-2xl border border-slate-800 text-xs space-y-2">
               <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
                 <span>Billing Frequency: <strong>Monthly Auto-Debit</strong></span>
-                <span>Gateway: <strong>Cashfree UPI AutoPay / Dodo Payments</strong></span>
+                <span>Gateway: <strong>Dodo Payments</strong></span>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
                 <strong>14-Day Free Pilot Active:</strong> You will not be charged anything during your 14-day free pilot period. When your 14-day free trial concludes, your chosen premium plan will automatically be purchased and debited via AutoPay directly to the founder account. You may cancel anytime before Day 14 with 1 click to avoid any charges.
@@ -2309,19 +2309,13 @@ export const ClinicAdmin: React.FC = () => {
               <label className="block text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider mb-2">
                 1. Select Hospital Payment Gateway Provider
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
                   {
                     id: 'DIRECT_UPI',
                     name: 'Direct Hospital UPI',
                     badge: '⚡ 0% Fee',
                     desc: 'Direct PhonePe / GPay Merchant VPA into your bank',
-                  },
-                  {
-                    id: 'CASHFREE',
-                    name: 'Cashfree Payments',
-                    badge: '💳 UPI + Cards',
-                    desc: 'Instant auto-settlement with automated webhooks',
                   },
                   {
                     id: 'RAZORPAY',
@@ -2336,7 +2330,8 @@ export const ClinicAdmin: React.FC = () => {
                     desc: 'Accept USD/EUR/GBP, Apple Pay & International Cards',
                   },
                 ].map((p) => {
-                  const isSelected = (settings.paymentGatewayProvider || 'DIRECT_UPI') === p.id;
+                  const current = settings.paymentGatewayProvider === 'CASHFREE' ? 'DODO' : settings.paymentGatewayProvider || 'DODO';
+                  const isSelected = current === p.id;
                   return (
                     <button
                       key={p.id}
@@ -2401,55 +2396,6 @@ export const ClinicAdmin: React.FC = () => {
                       Name shown on patient's UPI app (GPay / PhonePe / Paytm).
                     </span>
                   </div>
-                </div>
-              </div>
-            )}
-
-            {settings.paymentGatewayProvider === 'CASHFREE' && (
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider">
-                  Cashfree Merchant API Credentials
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Cashfree App ID (Client ID) *
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="CF_APP_xxxxxxxxxxxxxxxx"
-                      value={settings.cashfreeAppId || ''}
-                      onChange={(e) => setSettings({ ...settings, cashfreeAppId: e.target.value })}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                      Cashfree Secret Key *
-                    </label>
-                    <input
-                      type="password"
-                      placeholder="cfsk_ma_prod_xxxxxxxxxxxxxxxx"
-                      value={settings.cashfreeSecretKey || ''}
-                      onChange={(e) => setSettings({ ...settings, cashfreeSecretKey: e.target.value })}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-                </div>
-                {/* Cashfree Connection Status */}
-                <div className={`mt-2 p-3 rounded-xl border text-[11px] flex items-center gap-2 ${
-                  settings.cashfreeAppId && settings.cashfreeSecretKey
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-800'
-                }`}>
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                    settings.cashfreeAppId && settings.cashfreeSecretKey ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                  }`}></span>
-                  <span className="font-bold">
-                    {settings.cashfreeAppId && settings.cashfreeSecretKey
-                      ? `✅ Cashfree Connected — AppID: ${settings.cashfreeAppId.slice(0, 8)}...${settings.cashfreeAppId.slice(-4)} • Patient payments will go directly to YOUR linked Cashfree bank account.`
-                      : '⚠️ Not Connected — Enter your Cashfree Production API keys from dashboard.cashfree.com to activate direct patient payments.'}
-                  </span>
                 </div>
               </div>
             )}

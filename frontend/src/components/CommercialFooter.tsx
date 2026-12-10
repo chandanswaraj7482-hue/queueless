@@ -343,7 +343,7 @@ export const CommercialFooter: React.FC = () => {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-300 shadow-xs max-w-full">
               <span className="inline-flex items-center gap-1.5">
                 <CreditCard className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span className="font-bold text-white">Dodo Payments & Cashfree</span>
+                <span className="font-bold text-white">Dodo Payments</span>
               </span>
               <span className="hidden sm:inline text-slate-600">•</span>
               <span className="text-slate-400">Cards & UPI AutoPay</span>

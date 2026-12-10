@@ -650,7 +650,7 @@ export const PricingPage: React.FC = () => {
               <div className="flex items-center justify-center px-2">
                 <div className="inline-flex items-center justify-center gap-1.5 sm:gap-3 px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl text-[10px] sm:text-xs shadow-xs overflow-x-auto whitespace-nowrap">
                   <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span className="font-black text-slate-900 dark:text-white">Dodo Payments & Cashfree</span>
+                  <span className="font-black text-slate-900 dark:text-white">Dodo Payments</span>
                   <span className="text-slate-300 dark:text-slate-700 font-bold">•</span>
                   <span className="text-slate-600 dark:text-slate-400 font-medium">Cards & UPI AutoPay</span>
                   <span className="text-slate-300 dark:text-slate-700 font-bold">•</span>
@@ -748,13 +748,13 @@ export const PricingPage: React.FC = () => {
                   <tr>
                     <td className="p-4 sm:p-5 font-semibold text-slate-800 dark:text-slate-200">
                       <div>🔁 AutoPay Recurring Mandate</div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-normal mt-0.5">Direct founder account recurring revenue via Cashfree & Dodo</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-normal mt-0.5">Direct founder account recurring revenue via Dodo Payments</div>
                     </td>
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400">
-                      ✓ Cashfree UPI / Dodo AutoPay
+                      ✓ Dodo AutoPay (UPI & cards)
                     </td>
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400 bg-blue-50/30 dark:bg-blue-950/30">
-                      ✓ Cashfree UPI / Dodo AutoPay
+                      ✓ Dodo AutoPay (UPI & cards)
                     </td>
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400">
                       ✓ Dedicated Auto-Mandate
@@ -807,7 +807,7 @@ export const PricingPage: React.FC = () => {
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400">✓ Supported</td>
                   </tr>
                   <tr>
-                    <td className="p-4 sm:p-5 font-semibold text-slate-800 dark:text-slate-200">Dodo Payments & Cashfree Gateway Integration</td>
+                    <td className="p-4 sm:p-5 font-semibold text-slate-800 dark:text-slate-200">Dodo Payments Gateway Integration</td>
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400">✓ Supported</td>
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400 bg-blue-50/30 dark:bg-blue-950/30">✓ Supported</td>
                     <td className="p-4 sm:p-5 text-center font-bold text-emerald-600 dark:text-emerald-400">✓ Supported</td>
@@ -839,13 +839,13 @@ export const PricingPage: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-                • <strong>14-Day Free Pilot with Upfront AutoPay Mandate:</strong> Clinics start their 14-day evaluation with <strong>₹0 / $0 charged today</strong>. An automated recurring AutoPay mandate (Cashfree UPI AutoPay for India, Dodo Payments for Global) is authorized during onboarding. You will not be charged during the 14-day free trial. When the 14-day trial period finishes, your chosen {billingCycle === 'ANNUAL' ? 'annual plan (billed annually with ~17% discount applied - 2 months free)' : 'monthly plan'} will be <strong>automatically purchased and debited</strong> via AutoPay. You may cancel anytime before Day 14 from your dashboard with 1 tap.
+                • <strong>14-Day Free Pilot with Upfront AutoPay Mandate:</strong> Clinics start their 14-day evaluation with <strong>₹0 / $0 charged today</strong>. An automated recurring AutoPay mandate (via Dodo Payments) is authorized during onboarding. You will not be charged during the 14-day free trial. When the 14-day trial period finishes, your chosen {billingCycle === 'ANNUAL' ? 'annual plan (billed annually with ~17% discount applied - 2 months free)' : 'monthly plan'} will be <strong>automatically purchased and debited</strong> via AutoPay. You may cancel anytime before Day 14 from your dashboard with 1 tap.
               </p>
               <p className="text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
                 • <strong>Strict Validity Window:</strong> All {billingCycle === 'ANNUAL' ? 'annual' : 'monthly'} token allowances and top-up credits are strictly valid for their specific billing period ({billingCycle === 'ANNUAL' ? '365 days for annual subscriptions' : '30 days for monthly subscriptions'}). Unused tokens expire automatically on plan renewal or expiration and <strong>do not stack or roll over into future plan purchases</strong>.
               </p>
               <p className="text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
-                • <strong>{billingCycle === 'ANNUAL' ? 'Annual AutoPay Mandate' : 'AutoPay Mandate'}:</strong> Subscriptions are billed on an {billingCycle === 'ANNUAL' ? 'annual recurring basis (with ~17% savings - pay for 10 months, get 12)' : 'automated recurring monthly debit'} (Cashfree UPI AutoPay for Indian Clinics, and Dodo Payments Recurring for Global Cards). Mandates ensure uninterrupted clinic queue operations and direct settlement to platform founder accounts with 0% downtime.
+                • <strong>{billingCycle === 'ANNUAL' ? 'Annual AutoPay Mandate' : 'AutoPay Mandate'}:</strong> Subscriptions are billed on an {billingCycle === 'ANNUAL' ? 'annual recurring basis (with ~17% savings - pay for 10 months, get 12)' : 'automated recurring monthly debit'} (via Dodo Payments recurring billing). Mandates ensure uninterrupted clinic queue operations and direct settlement to platform founder accounts with 0% downtime.
               </p>
             </div>
           </div>
@@ -925,7 +925,7 @@ export const PricingPage: React.FC = () => {
               Ready to Eliminate Lobby Chaos in 20 Minutes?
             </h2>
             <p className="text-xs sm:text-sm text-blue-100 max-w-xl mx-auto mt-2">
-              Join 50+ clinics and hospital OPDs running zero-wait OPDs. Activate your zero-wait clinical workspace today with Dodo Payments or Cashfree.
+              Join 50+ clinics and hospital OPDs running zero-wait OPDs. Activate your zero-wait clinical workspace today with Dodo Payments.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <Link

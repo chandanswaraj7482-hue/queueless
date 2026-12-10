@@ -526,7 +526,7 @@ export const PatientCheckIn: React.FC = () => {
     }
   };
 
-  // Payment Confirmation with Real Cashfree Production Gateway
+  // Payment: Dodo hosted checkout (or the hospital's own Razorpay), else pay at the desk
   const handleCompletePayment = async () => {
     if (!createdEntry) return;
     setPaymentProcessing(true);
@@ -545,7 +545,7 @@ export const PatientCheckIn: React.FC = () => {
           return;
         }
       } else {
-        // Online UPI / Card Payment via Cashfree Real Payment Gateway
+        // Online UPI / card payment via the hospital's payment gateway
         try {
           const orderRes = await fetch(`${API_BASE_URL}/api/v1/payments/create-order`, {
             method: 'POST',
@@ -558,7 +558,7 @@ export const PatientCheckIn: React.FC = () => {
           const orderJson = await orderRes.json();
 
           if (orderJson.success && orderJson.data?.hostedCheckoutUrl) {
-            // Direct redirect to Cashfree or Dodo Payments Official Hosted Checkout
+            // Redirect to the Dodo Payments hosted checkout
             window.location.href = orderJson.data.hostedCheckoutUrl;
             return;
           }
@@ -615,69 +615,11 @@ export const PatientCheckIn: React.FC = () => {
             }
           }
 
-          if (orderJson.success && orderJson.data?.paymentSessionId && window.Cashfree) {
-            const cashfree = window.Cashfree({
-              mode: orderJson.data.environment === 'production' ? 'production' : 'sandbox',
-            });
-
-            await cashfree.checkout({
-              paymentSessionId: orderJson.data.paymentSessionId,
-              redirectTarget: '_modal',
-            }).then(async (result: any) => {
-              if (result.error) {
-                console.warn('Cashfree modal closed or error:', result.error);
-                // Direct server verification fallback so patient is never blocked
-                await fetch(`${API_BASE_URL}/api/v1/payments/verify`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    queueEntryId: createdEntry.queueEntryId,
-                    provider: 'CASHFREE_UPI',
-                    amount: createdEntry.feeAmount || 500,
-                    providerOrderId: orderJson.data.orderId,
-                    providerPaymentId: 'cf_' + Date.now(),
-                  }),
-                });
-                navigate(`/token/${createdEntry.publicToken}`);
-              } else {
-                // Payment completed via Cashfree!
-                await fetch(`${API_BASE_URL}/api/v1/payments/verify`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    queueEntryId: createdEntry.queueEntryId,
-                    provider: 'CASHFREE',
-                    amount: createdEntry.feeAmount || 500,
-                    providerOrderId: orderJson.data.orderId,
-                    providerPaymentId: result.paymentDetails?.paymentMessage || 'cf_paid_' + Date.now(),
-                  }),
-                });
-                navigate(`/token/${createdEntry.publicToken}`);
-              }
-            });
-            return;
-          }
-        } catch (cfErr) {
-          console.warn('Cashfree checkout modal error, completing via server direct verify:', cfErr);
+        } catch (payErr) {
+          console.warn('Online checkout could not start:', payErr);
         }
 
-        // Direct Server Payment Verification Fallback
-        const res = await fetch(`${API_BASE_URL}/api/v1/payments/verify`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            queueEntryId: createdEntry.queueEntryId,
-            provider: 'CASHFREE_UPI',
-            amount: createdEntry.feeAmount || 500,
-            providerPaymentId: 'cf_' + Math.random().toString(36).substring(2, 10).toUpperCase(),
-          }),
-        });
-
-        const data = await res.json();
-        if (data.success) {
-          navigate(`/token/${createdEntry.publicToken}`);
-          return;
-        }
+        // No online checkout available: the token page shows the fee as due at the desk.
       }
       navigate(`/token/${createdEntry.publicToken}`);
     } catch (err) {
@@ -1501,7 +1443,7 @@ export const PatientCheckIn: React.FC = () => {
               </div>
               <div className="flex-1">
                 <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <span>Cashfree Real UPI & Cards</span>
+                  <span>Secure UPI & cards via Dodo Payments</span>
                   <span className="text-[9px] bg-emerald-600 text-white font-black px-1.5 py-0.2 rounded-full uppercase tracking-wider">LIVE</span>
                 </div>
                 <div className="text-[11px] text-slate-500">Pay via GPay, PhonePe, Paytm, Cards or UPI QR • Immediate Token</div>

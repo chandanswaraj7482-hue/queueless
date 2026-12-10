@@ -6,29 +6,6 @@ import { generateNextToken } from '../utils/token';
 import { findStaff, requireStaff, denyAuth } from '../auth';
 import { dodoBaseUrl, dodoApiKey, dodoMode, frontendUrl } from '../config';
 
-function cashfreeConfig(clinicSettings: any) {
-  const appId = clinicSettings?.cashfreeAppId || process.env.CASHFREE_APP_ID || '';
-  const secret = clinicSettings?.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || '';
-  const env = process.env.CASHFREE_ENVIRONMENT || 'production';
-  const baseUrl = env === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-  return { appId, secret, env, baseUrl };
-}
-
-/** Asks Cashfree whether an order is really PAID (never trust the browser for this). */
-async function cashfreeOrderPaid(orderId: string, clinicSettings: any): Promise<{ paid: boolean; amount?: number }> {
-  const cf = cashfreeConfig(clinicSettings);
-  if (!orderId || !cf.appId || !cf.secret) return { paid: false };
-  try {
-    const r = await fetch(`${cf.baseUrl}/${encodeURIComponent(orderId)}`, {
-      headers: { 'x-api-version': '2023-08-01', 'x-client-id': cf.appId, 'x-client-secret': cf.secret },
-    });
-    const order = (await r.json()) as any;
-    return { paid: order?.order_status === 'PAID', amount: Number(order?.order_amount) || undefined };
-  } catch {
-    return { paid: false };
-  }
-}
-
 function razorpaySignatureValid(orderId: string, paymentId: string, signature: string, keySecret: string): boolean {
   if (!orderId || !paymentId || !signature || !keySecret) return false;
   const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
@@ -39,7 +16,7 @@ function razorpaySignatureValid(orderId: string, paymentId: string, signature: s
 
 export const paymentRouter = Router();
 
-// 1. Create Payment Order (Cashfree Real UPI & Cards - Production)
+// 1. Create Payment Order (Dodo Payments hosted checkout, or the hospital's own Razorpay / UPI)
 paymentRouter.post('/create-order', async (req, res) => {
   try {
     const { queueEntryId, amount } = req.body;
@@ -62,7 +39,9 @@ paymentRouter.post('/create-order', async (req, res) => {
 
     const orderId = 'QL_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
     const finalAmount = Number(amount) || Number(entry.feeAmount) || 500;
-    const activeProvider = clinicSettings.paymentGatewayProvider || 'DODO';
+    // Cashfree was retired; hospitals that had picked it now use Dodo Payments.
+    const savedProvider = clinicSettings.paymentGatewayProvider || 'DODO';
+    const activeProvider = savedProvider === 'CASHFREE' ? 'DODO' : savedProvider;
 
     // A. RAZORPAY (Hospital's own Razorpay Key ID & Secret)
     if (activeProvider === 'RAZORPAY' && clinicSettings.razorpayKeyId && clinicSettings.razorpayKeySecret) {
@@ -211,87 +190,15 @@ paymentRouter.post('/create-order', async (req, res) => {
       });
     }
 
-    // D. CASHFREE (Default / Priority: Hospital's own Cashfree App ID / Secret, fallback to platform demo gateway)
-    const cfAppId = clinicSettings.cashfreeAppId || process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = clinicSettings.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || '';
-    const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
-    const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-
-    try {
-      const cfResponse = await fetch(baseUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-version': '2023-08-01',
-          'x-client-id': cfAppId,
-          'x-client-secret': cfSecret,
-        },
-        body: JSON.stringify({
-          order_id: orderId,
-          order_amount: finalAmount,
-          order_currency: 'INR',
-          customer_details: {
-            customer_id: entry.patientId || ('CUST_' + Date.now()),
-            customer_phone: entry.patient?.mobile?.replace(/[^0-9]/g, '').slice(-10) || '9876543210',
-            customer_name: entry.patient?.name || 'Verified Patient',
-          },
-          order_meta: {
-            return_url: `${frontendUrl()}/token/${entry.publicToken}?order_id={order_id}&entry_id=${entry.id}`,
-          },
-          order_note: `Queueless OPD Consultation - ${entry.clinic.name} - Entry ${entry.id}`,
-        }),
-      });
-
-      const orderData = (await cfResponse.json()) as any;
-      if (orderData && orderData.payment_session_id) {
-        const hostedCheckoutUrl = cfEnv === 'production'
-          ? `https://payments.cashfree.com/order/#${orderData.payment_session_id}`
-          : `https://payments-test.cashfree.com/order/#${orderData.payment_session_id}`;
-
-        try {
-          await prisma.payment.create({
-            data: {
-              clinicId: entry.clinicId,
-              queueEntryId: entry.id,
-              provider: 'CASHFREE',
-              providerOrderId: orderId,
-              amount: finalAmount,
-              currency: 'INR',
-              status: 'PENDING',
-            },
-          });
-        } catch (preErr) {
-          console.warn('Pre-record payment warning:', preErr);
-        }
-
-        return res.json({
-          success: true,
-          data: {
-            orderId,
-            cfOrderId: orderData.cf_order_id,
-            paymentSessionId: orderData.payment_session_id,
-            hostedCheckoutUrl,
-            amount: finalAmount,
-            currency: 'INR',
-            clinicName: entry.clinic.name,
-            environment: cfEnv,
-          },
-        });
-      } else {
-        console.warn('Cashfree returned unexpected order structure:', orderData);
-      }
-    } catch (cfErr) {
-      console.warn('Cashfree API error, falling back to seamless direct verification:', cfErr);
-    }
-
+    // D. No online gateway available: the patient pays at the reception desk.
     res.json({
       success: true,
       data: {
+        provider: 'PAY_AT_DESK',
         orderId,
         amount: finalAmount,
         currency: 'INR',
         clinicName: entry.clinic.name,
-        environment: cfEnv,
       },
     });
   } catch (error) {
@@ -299,122 +206,7 @@ paymentRouter.post('/create-order', async (req, res) => {
   }
 });
 
-// 1.5 Verify Cashfree Order directly from Cashfree Production API
-paymentRouter.get('/cashfree-verify/:orderId', async (req, res) => {
-  try {
-    const { orderId } = req.params;
-
-    // Look up the hospital's own Cashfree keys from the payment record
-    let clinicSettings: any = {};
-    try {
-      const paymentRecord = await prisma.payment.findFirst({ where: { providerOrderId: orderId }, include: { clinic: true } });
-      if (paymentRecord?.clinic?.settings) {
-        clinicSettings = JSON.parse(paymentRecord.clinic.settings);
-      }
-    } catch (e) {}
-
-    const cfAppId = clinicSettings.cashfreeAppId || process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = clinicSettings.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || '';
-    const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
-    const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-
-    const cfRes = await fetch(`${baseUrl}/${orderId}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': '2023-08-01',
-        'x-client-id': cfAppId,
-        'x-client-secret': cfSecret,
-      },
-    });
-
-    const cfOrder = (await cfRes.json()) as any;
-
-    if (cfOrder && cfOrder.order_status === 'PAID') {
-      // Find matching entry from order_note, query params, or pending payment
-      let entry = null;
-      if (cfOrder.order_note && cfOrder.order_note.includes('Entry ')) {
-        const entryId = cfOrder.order_note.split('Entry ')[1]?.trim();
-        if (entryId) {
-          entry = await prisma.queueEntry.findUnique({ where: { id: entryId } });
-        }
-      }
-
-      if (!entry && req.query.entry_id) {
-        entry = await prisma.queueEntry.findUnique({ where: { id: String(req.query.entry_id) } });
-      }
-
-      const existingPayment = await prisma.payment.findFirst({
-        where: { providerOrderId: orderId },
-      });
-
-      if (!entry && existingPayment?.queueEntryId) {
-        entry = await prisma.queueEntry.findUnique({ where: { id: existingPayment.queueEntryId } });
-      }
-
-      if (entry && entry.paymentStatus !== 'PAID') {
-        let token = entry.token;
-        if (!token || token === 'PENDING') {
-          token = await generateNextToken(entry.clinicId);
-        }
-
-        let paymentRecord;
-        if (existingPayment) {
-          paymentRecord = await prisma.payment.update({
-            where: { id: existingPayment.id },
-            data: {
-              status: 'COMPLETED',
-              providerPaymentId: cfOrder.cf_order_id ? String(cfOrder.cf_order_id) : existingPayment.providerPaymentId,
-            },
-          });
-        } else {
-          paymentRecord = await prisma.payment.create({
-            data: {
-              clinicId: entry.clinicId,
-              queueEntryId: entry.id,
-              provider: 'CASHFREE',
-              providerOrderId: orderId,
-              providerPaymentId: cfOrder.cf_order_id ? String(cfOrder.cf_order_id) : 'cf_' + Date.now(),
-              amount: Number(cfOrder.order_amount) || entry.feeAmount || 500,
-              currency: cfOrder.order_currency || 'INR',
-              status: 'COMPLETED',
-            },
-          });
-        }
-
-        const updated = await prisma.queueEntry.update({
-          where: { id: entry.id },
-          data: {
-            token,
-            paymentStatus: 'PAID',
-            status: 'WAITING',
-          },
-        });
-
-        broadcastQueueUpdate(entry.clinicId, 'queue_updated', {
-          action: 'PAYMENT_UPDATED',
-          entryId: entry.id,
-          token,
-          paymentStatus: 'PAID',
-        });
-
-        return res.json({
-          success: true,
-          status: 'PAID',
-          data: { ...paymentRecord, token, entry: updated },
-        });
-      }
-
-      return res.json({ success: true, status: 'PAID', cfOrder });
-    }
-
-    res.json({ success: false, status: cfOrder?.order_status || 'PENDING', cfOrder });
-  } catch (error) {
-    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
-  }
-});
-
-// 2. Verify Online Payment (Cashfree UPI / Cards) -> Records Payment & Issues Official Token
+// 2. Verify Online Payment (gateway-confirmed or staff-confirmed) -> Records Payment & Issues Official Token
 paymentRouter.post('/verify', async (req, res) => {
   try {
     const { queueEntryId, providerOrderId, providerPaymentId, provider, amount, razorpaySignature } = req.body;
@@ -440,11 +232,7 @@ paymentRouter.post('/verify', async (req, res) => {
         settings = entry.clinic?.settings ? JSON.parse(entry.clinic.settings) : {};
       } catch {}
       const prov = String(provider || '').toUpperCase();
-      if (prov.startsWith('CASHFREE') && providerOrderId) {
-        const r = await cashfreeOrderPaid(String(providerOrderId), settings);
-        gatewayConfirmed = r.paid;
-        gatewayAmount = r.amount;
-      } else if (prov === 'RAZORPAY') {
+      if (prov === 'RAZORPAY') {
         gatewayConfirmed = razorpaySignatureValid(String(providerOrderId || ''), String(providerPaymentId || ''), String(razorpaySignature || ''), settings.razorpayKeySecret || '');
       }
       if (!gatewayConfirmed) {
@@ -471,7 +259,7 @@ paymentRouter.post('/verify', async (req, res) => {
     const paymentRecord = await prisma.payment.upsert({
       where: { queueEntryId: entry.id },
       update: {
-        provider: String(provider || 'CASHFREE_UPI'),
+        provider: String(provider || 'DESK'),
         providerOrderId: providerOrderId || undefined,
         providerPaymentId: providerPaymentId || undefined,
         amount: finalAmount,
@@ -480,9 +268,9 @@ paymentRouter.post('/verify', async (req, res) => {
       create: {
         clinicId: entry.clinicId,
         queueEntryId: entry.id,
-        provider: provider || 'CASHFREE_UPI',
-        providerOrderId: providerOrderId || 'cf_order_' + Date.now(),
-        providerPaymentId: providerPaymentId || 'cf_pay_' + crypto.randomBytes(6).toString('hex'),
+        provider: provider || 'DESK',
+        providerOrderId: providerOrderId || 'order_' + Date.now(),
+        providerPaymentId: providerPaymentId || 'pay_' + crypto.randomBytes(6).toString('hex'),
         amount: finalAmount,
         currency: 'INR',
         status: 'COMPLETED',
@@ -1004,195 +792,6 @@ paymentRouter.post('/dodo/webhook', async (req: any, res) => {
   }
 });
 
-// 11. Queueless SaaS Subscription Checkout via Official Cashfree PG
-paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
-  try {
-    const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
-
-    const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
-    const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
-    const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-
-    const orderId = 'QL_SAAS_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
-    // Cashfree PG INR checkout (₹1 verification or plan amount)
-    const orderAmount = Math.max(1, Number(amount) || 1);
-    const cleanPhone = String(phone || '9876543210').replace(/[^0-9]/g, '').slice(-10) || '9876543210';
-
-    const cfResponse = await fetch(baseUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': '2023-08-01',
-        'x-client-id': cfAppId,
-        'x-client-secret': cfSecret,
-      },
-      body: JSON.stringify({
-        order_id: orderId,
-        order_amount: orderAmount,
-        order_currency: 'INR',
-        customer_details: {
-          customer_id: 'HOSP_' + Date.now(),
-          customer_phone: cleanPhone,
-          customer_name: (hospitalName || 'Hospital Director').slice(0, 50),
-          customer_email: adminEmail || 'director@hospital.com',
-        },
-        order_meta: {
-          return_url: `https://queueless-os.vercel.app/signup?cf_order_id={order_id}&cf_status=success`,
-        },
-        order_note: `Queueless OS ${planId || 'STARTER'} SaaS (${currency || 'INR'}) - ${hospitalName || 'Hospital'}`,
-      }),
-    });
-
-    const orderData = (await cfResponse.json()) as any;
-    if (orderData && orderData.payment_session_id) {
-      const hostedCheckoutUrl = cfEnv === 'production'
-        ? `https://payments.cashfree.com/order/#${orderData.payment_session_id}`
-        : `https://payments-test.cashfree.com/order/#${orderData.payment_session_id}`;
-
-      return res.json({
-        success: true,
-        data: {
-          orderId,
-          paymentSessionId: orderData.payment_session_id,
-          hostedCheckoutUrl,
-          environment: cfEnv,
-        },
-      });
-    }
-
-    return res.status(400).json({
-      success: false,
-      error: orderData?.message || 'Cashfree order creation failed',
-      details: orderData,
-    });
-  } catch (error: any) {
-    console.error('[payment.ts]', error);
-    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
-  }
-});
-
-// 10. Cashfree Server-Side Webhook Receiver
-paymentRouter.post('/cashfree/webhook', async (req, res) => {
-  try {
-    const event = req.body;
-    const eventType = event?.type;
-    console.log('[Cashfree Webhook Received]:', eventType || 'EVENT');
-
-    const orderId = event?.data?.order?.order_id;
-    const cfPaymentId = event?.data?.payment?.cf_payment_id;
-    const paymentStatus = event?.data?.payment?.payment_status;
-
-    if (orderId && (eventType === 'PAYMENT_SUCCESS_WEBHOOK' || paymentStatus === 'SUCCESS')) {
-      const paymentRecord = await prisma.payment.findFirst({
-        where: { providerOrderId: orderId },
-        include: { queueEntry: true },
-      });
-
-      // Don't trust the webhook body: ask Cashfree directly whether this order is paid.
-      let hookSettings: any = {};
-      try {
-        const c = paymentRecord ? await prisma.clinic.findUnique({ where: { id: paymentRecord.clinicId }, select: { settings: true } }) : null;
-        hookSettings = c?.settings ? JSON.parse(c.settings) : {};
-      } catch {}
-      const confirmed = paymentRecord ? (await cashfreeOrderPaid(String(orderId), hookSettings)).paid : false;
-
-      if (paymentRecord && confirmed) {
-        await prisma.payment.update({
-          where: { id: paymentRecord.id },
-          data: {
-            status: 'PAID',
-            providerPaymentId: cfPaymentId ? String(cfPaymentId) : paymentRecord.providerPaymentId,
-          },
-        });
-
-        if (paymentRecord.queueEntryId) {
-          await prisma.queueEntry.update({
-            where: { id: paymentRecord.queueEntryId },
-            data: { paymentStatus: 'PAID', status: 'WAITING' },
-          });
-          broadcastQueueUpdate(paymentRecord.clinicId, 'queue_updated', {
-            type: 'PAYMENT_VERIFIED',
-            queueEntryId: paymentRecord.queueEntryId,
-          });
-        }
-      }
-    }
-
-    return res.json({ received: true });
-  } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
-  }
-});
-
-// 11. Queueless SaaS Subscription Checkout via Official Cashfree PG
-paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
-  try {
-    const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
-
-    const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
-    const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
-    const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-
-    const orderId = 'QL_SAAS_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
-    // Cashfree PG INR checkout (₹1 verification or plan amount)
-    const orderAmount = Math.max(1, Number(amount) || 1);
-    const cleanPhone = String(phone || '9876543210').replace(/[^0-9]/g, '').slice(-10) || '9876543210';
-
-    const cfResponse = await fetch(baseUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': '2023-08-01',
-        'x-client-id': cfAppId,
-        'x-client-secret': cfSecret,
-      },
-      body: JSON.stringify({
-        order_id: orderId,
-        order_amount: orderAmount,
-        order_currency: 'INR',
-        customer_details: {
-          customer_id: 'HOSP_' + Date.now(),
-          customer_phone: cleanPhone,
-          customer_name: (hospitalName || 'Hospital Director').slice(0, 50),
-          customer_email: adminEmail || 'director@hospital.com',
-        },
-        order_meta: {
-          return_url: `https://queueless-os.vercel.app/signup?cf_order_id={order_id}&cf_status=success`,
-        },
-        order_note: `Queueless OS ${planId || 'STARTER'} SaaS (${currency || 'INR'}) - ${hospitalName || 'Hospital'}`,
-      }),
-    });
-
-    const orderData = (await cfResponse.json()) as any;
-    if (orderData && orderData.payment_session_id) {
-      const hostedCheckoutUrl = cfEnv === 'production'
-        ? `https://payments.cashfree.com/order/#${orderData.payment_session_id}`
-        : `https://payments-test.cashfree.com/order/#${orderData.payment_session_id}`;
-
-      return res.json({
-        success: true,
-        data: {
-          orderId,
-          paymentSessionId: orderData.payment_session_id,
-          hostedCheckoutUrl,
-          environment: cfEnv,
-        },
-      });
-    }
-
-    return res.status(400).json({
-      success: false,
-      error: orderData?.message || 'Cashfree order creation failed',
-      details: orderData,
-    });
-  } catch (error: any) {
-    console.error('[payment.ts]', error);
-    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
-  }
-});
-
 // 9. Razorpay Server-Side Webhook Receiver
 paymentRouter.post('/razorpay/webhook', async (req: any, res) => {
   try {
@@ -1250,195 +849,6 @@ paymentRouter.post('/razorpay/webhook', async (req: any, res) => {
     return res.json({ received: true });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
-  }
-});
-
-// 11. Queueless SaaS Subscription Checkout via Official Cashfree PG
-paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
-  try {
-    const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
-
-    const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
-    const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
-    const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-
-    const orderId = 'QL_SAAS_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
-    // Cashfree PG INR checkout (₹1 verification or plan amount)
-    const orderAmount = Math.max(1, Number(amount) || 1);
-    const cleanPhone = String(phone || '9876543210').replace(/[^0-9]/g, '').slice(-10) || '9876543210';
-
-    const cfResponse = await fetch(baseUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': '2023-08-01',
-        'x-client-id': cfAppId,
-        'x-client-secret': cfSecret,
-      },
-      body: JSON.stringify({
-        order_id: orderId,
-        order_amount: orderAmount,
-        order_currency: 'INR',
-        customer_details: {
-          customer_id: 'HOSP_' + Date.now(),
-          customer_phone: cleanPhone,
-          customer_name: (hospitalName || 'Hospital Director').slice(0, 50),
-          customer_email: adminEmail || 'director@hospital.com',
-        },
-        order_meta: {
-          return_url: `https://queueless-os.vercel.app/signup?cf_order_id={order_id}&cf_status=success`,
-        },
-        order_note: `Queueless OS ${planId || 'STARTER'} SaaS (${currency || 'INR'}) - ${hospitalName || 'Hospital'}`,
-      }),
-    });
-
-    const orderData = (await cfResponse.json()) as any;
-    if (orderData && orderData.payment_session_id) {
-      const hostedCheckoutUrl = cfEnv === 'production'
-        ? `https://payments.cashfree.com/order/#${orderData.payment_session_id}`
-        : `https://payments-test.cashfree.com/order/#${orderData.payment_session_id}`;
-
-      return res.json({
-        success: true,
-        data: {
-          orderId,
-          paymentSessionId: orderData.payment_session_id,
-          hostedCheckoutUrl,
-          environment: cfEnv,
-        },
-      });
-    }
-
-    return res.status(400).json({
-      success: false,
-      error: orderData?.message || 'Cashfree order creation failed',
-      details: orderData,
-    });
-  } catch (error: any) {
-    console.error('[payment.ts]', error);
-    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
-  }
-});
-
-// 10. Cashfree Server-Side Webhook Receiver
-paymentRouter.post('/cashfree/webhook', async (req, res) => {
-  try {
-    const event = req.body;
-    const eventType = event?.type;
-    console.log('[Cashfree Webhook Received]:', eventType || 'EVENT');
-
-    const orderId = event?.data?.order?.order_id;
-    const cfPaymentId = event?.data?.payment?.cf_payment_id;
-    const paymentStatus = event?.data?.payment?.payment_status;
-
-    if (orderId && (eventType === 'PAYMENT_SUCCESS_WEBHOOK' || paymentStatus === 'SUCCESS')) {
-      const paymentRecord = await prisma.payment.findFirst({
-        where: { providerOrderId: orderId },
-        include: { queueEntry: true },
-      });
-
-      // Don't trust the webhook body: ask Cashfree directly whether this order is paid.
-      let hookSettings: any = {};
-      try {
-        const c = paymentRecord ? await prisma.clinic.findUnique({ where: { id: paymentRecord.clinicId }, select: { settings: true } }) : null;
-        hookSettings = c?.settings ? JSON.parse(c.settings) : {};
-      } catch {}
-      const confirmed = paymentRecord ? (await cashfreeOrderPaid(String(orderId), hookSettings)).paid : false;
-
-      if (paymentRecord && confirmed) {
-        await prisma.payment.update({
-          where: { id: paymentRecord.id },
-          data: {
-            status: 'PAID',
-            providerPaymentId: cfPaymentId ? String(cfPaymentId) : paymentRecord.providerPaymentId,
-          },
-        });
-
-        if (paymentRecord.queueEntryId) {
-          await prisma.queueEntry.update({
-            where: { id: paymentRecord.queueEntryId },
-            data: { paymentStatus: 'PAID', status: 'WAITING' },
-          });
-          broadcastQueueUpdate(paymentRecord.clinicId, 'queue_updated', {
-            type: 'PAYMENT_VERIFIED',
-            queueEntryId: paymentRecord.queueEntryId,
-          });
-        }
-      }
-    }
-
-    return res.json({ received: true });
-  } catch (error: any) {
-    return res.status(400).json({ success: false, error: error.message });
-  }
-});
-
-// 11. Queueless SaaS Subscription Checkout via Official Cashfree PG
-paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
-  try {
-    const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
-
-    const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
-    const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
-    const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
-
-    const orderId = 'QL_SAAS_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
-    // Cashfree PG INR checkout (₹1 verification or plan amount)
-    const orderAmount = Math.max(1, Number(amount) || 1);
-    const cleanPhone = String(phone || '9876543210').replace(/[^0-9]/g, '').slice(-10) || '9876543210';
-
-    const cfResponse = await fetch(baseUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': '2023-08-01',
-        'x-client-id': cfAppId,
-        'x-client-secret': cfSecret,
-      },
-      body: JSON.stringify({
-        order_id: orderId,
-        order_amount: orderAmount,
-        order_currency: 'INR',
-        customer_details: {
-          customer_id: 'HOSP_' + Date.now(),
-          customer_phone: cleanPhone,
-          customer_name: (hospitalName || 'Hospital Director').slice(0, 50),
-          customer_email: adminEmail || 'director@hospital.com',
-        },
-        order_meta: {
-          return_url: `https://queueless-os.vercel.app/signup?cf_order_id={order_id}&cf_status=success`,
-        },
-        order_note: `Queueless OS ${planId || 'STARTER'} SaaS (${currency || 'INR'}) - ${hospitalName || 'Hospital'}`,
-      }),
-    });
-
-    const orderData = (await cfResponse.json()) as any;
-    if (orderData && orderData.payment_session_id) {
-      const hostedCheckoutUrl = cfEnv === 'production'
-        ? `https://payments.cashfree.com/order/#${orderData.payment_session_id}`
-        : `https://payments-test.cashfree.com/order/#${orderData.payment_session_id}`;
-
-      return res.json({
-        success: true,
-        data: {
-          orderId,
-          paymentSessionId: orderData.payment_session_id,
-          hostedCheckoutUrl,
-          environment: cfEnv,
-        },
-      });
-    }
-
-    return res.status(400).json({
-      success: false,
-      error: orderData?.message || 'Cashfree order creation failed',
-      details: orderData,
-    });
-  } catch (error: any) {
-    console.error('[payment.ts]', error);
-    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 

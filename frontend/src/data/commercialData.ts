@@ -175,7 +175,7 @@ export const PLAN_TEMPLATES: PlanTemplate[] = [
     hardwareIncluded: 'Instant Cloud Setup & Print-Ready Vector QR Kit',
     features: [
       '14-Day Free Pilot • AutoPay Mandate (Pay $0 / ₹0 Today)',
-      '🔁 AutoPay Monthly Renewal via Cashfree / Dodo Payments',
+      '🔁 AutoPay Monthly Renewal via Dodo Payments',
       'Zero-app patient QR mobile check-in',
       '1,500 monthly digital patient tokens (~50 patients/day)',
       'Strict 30-Day Token Validity (Zero roll-over to new plans)',
@@ -209,7 +209,7 @@ export const PLAN_TEMPLATES: PlanTemplate[] = [
       'Discounted token refill rate (₹0.15 / credit)',
       'Multi-Cabin Lobby TV Display Kiosk with Audio Chimes',
       'Bilingual Text-to-Speech Hindi & English Announcements',
-      'Dodo Payments & Cashfree Digital Fee Collection (0% platform markup)',
+      'Dodo Payments Digital Fee Collection (0% platform markup)',
       '15-Day Follow-Up Consultation Retention Engine',
       'Thermal 58mm/80mm receipt printer dispatch support',
       'Doctor cabin Alt+N global calling hotkey & presets',
@@ -316,13 +316,13 @@ export const FAQS: FaqItem[] = [
     category: 'DIRECTORS',
     categoryLabel: 'For Hospital Directors',
     q: 'How quickly can our hospital go live with Queueless?',
-    a: 'Under 3 minutes! As soon as you complete checkout via Dodo Payments or Cashfree, your hospital workspace, unique check-in slug, and printable QR standee are provisioned instantly. You can print the standee and begin admitting patients today without any IT servers.',
+    a: 'Under 3 minutes! As soon as you complete checkout via Dodo Payments, your hospital workspace, unique check-in slug, and printable QR standee are provisioned instantly. You can print the standee and begin admitting patients today without any IT servers.',
   },
   {
     category: 'PAYMENTS_COMPLIANCE',
     categoryLabel: 'Payments & Checkout',
     q: 'Which payment methods do you support for subscription and OPD consultation fees?',
-    a: 'For platform subscription, we accept all major cards and local payment methods via Dodo Payments and Cashfree with instant automatic activation. For your clinic consultation fees, patients can pay directly via card, UPI, or cash at your frontdesk.',
+    a: 'For platform subscription, we accept all major cards and local payment methods via Dodo Payments with instant automatic activation. For your clinic consultation fees, patients can pay directly via card, UPI, or cash at your frontdesk.',
   },
   {
     category: 'RECEPTION',

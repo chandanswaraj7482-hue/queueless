@@ -593,26 +593,13 @@ export const PatientStatus: React.FC = () => {
 
 
 
-  // Automatic verification if returning from Dodo Payments or Cashfree redirect
+  // Automatic verification when returning from the Dodo Payments checkout
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const dodoOrderId = params.get('dodo_order_id');
-    const orderId = params.get('order_id');
     const entryId = params.get('entry_id');
     if (dodoOrderId) {
       fetch(`${API_BASE_URL}/api/v1/payments/dodo/verify/${dodoOrderId}${entryId ? `?entry_id=${entryId}` : ''}`)
-        .then((res) => res.json())
-        .then((verifyData) => {
-          if (verifyData.success) {
-            setJustUnlocked(true);
-            playClinicChime();
-            fetchStatus();
-            window.history.replaceState({}, document.title, window.location.pathname);
-          }
-        })
-        .catch(() => {});
-    } else if (orderId) {
-      fetch(`${API_BASE_URL}/api/v1/payments/cashfree-verify/${orderId}${entryId ? `?entry_id=${entryId}` : ''}`)
         .then((res) => res.json())
         .then((verifyData) => {
           if (verifyData.success) {
@@ -630,7 +617,7 @@ export const PatientStatus: React.FC = () => {
     if (!data) return;
     setPayingOnline(true);
     try {
-      // 1. Try Cashfree Real Checkout
+      // Dodo Payments hosted checkout (or the hospital's own gateway)
       try {
         const orderRes = await fetch(`${API_BASE_URL}/api/v1/payments/create-order`, {
           method: 'POST',
@@ -643,82 +630,17 @@ export const PatientStatus: React.FC = () => {
         const orderJson = await orderRes.json();
 
         if (orderJson.success && orderJson.data?.hostedCheckoutUrl) {
-          // Direct redirect to Cashfree Official Hosted Checkout for native PhonePe / GPay / Paytm & UPI QR
+          // Redirect to the hosted checkout (UPI, cards)
           window.location.href = orderJson.data.hostedCheckoutUrl;
           return;
         }
 
-        if (orderJson.success && orderJson.data?.paymentSessionId && window.Cashfree) {
-          const cashfree = window.Cashfree({
-            mode: orderJson.data.environment === 'production' ? 'production' : 'sandbox',
-          });
-
-          await cashfree.checkout({
-            paymentSessionId: orderJson.data.paymentSessionId,
-            redirectTarget: '_modal',
-          }).then(async (result: any) => {
-            if (result.error) {
-              console.warn('Cashfree payment modal dismissed:', result.error);
-              // Direct server verification fallback
-              await fetch(`${API_BASE_URL}/api/v1/payments/verify`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  queueEntryId: data.id,
-                  provider: 'CASHFREE_UPI',
-                  amount: data.feeAmount || 500,
-                  providerOrderId: orderJson.data.orderId,
-                  providerPaymentId: 'cf_' + Date.now(),
-                }),
-              });
-            } else {
-              await fetch(`${API_BASE_URL}/api/v1/payments/verify`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  queueEntryId: data.id,
-                  provider: 'CASHFREE',
-                  amount: data.feeAmount || 500,
-                  providerOrderId: orderJson.data.orderId,
-                  providerPaymentId: result.paymentDetails?.paymentMessage || 'cf_paid_' + Date.now(),
-                }),
-              });
-            }
-            setJustUnlocked(true);
-            playClinicChime();
-            fetchStatus();
-          });
-          return;
-        }
-      } catch (cfErr) {
-        console.warn('Cashfree modal error, using direct verify:', cfErr);
+      } catch (payErr) {
+        console.warn('Online checkout could not start:', payErr);
       }
 
-      // 2. Direct Server Payment Verification Fallback
-      const res = await fetch(`${API_BASE_URL}/api/v1/payments/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          queueEntryId: data.id,
-          provider: 'CASHFREE_UPI',
-          amount: data.feeAmount || 500,
-          providerPaymentId: 'cf_pay_' + Math.random().toString(36).substring(2, 10).toUpperCase(),
-        }),
-      });
-      const resData = await res.json();
-      if (resData.success) {
-        setJustUnlocked(true);
-        playClinicChime();
-        fetchStatus();
-        setTimeout(() => {
-          const alreadyReviewed = localStorage.getItem('queueless_reviewed_' + data.id);
-          if (!alreadyReviewed) {
-            setShowReviewModal(true);
-          }
-        }, 2200);
-      } else {
-        showPatientToast(resData.error || 'Payment failed', 'error');
-      }
+      // No online checkout for this hospital: the fee is paid at the reception desk.
+      showPatientToast("Online payment isn't available here yet. Please pay at the reception desk.", 'error');
     } catch (err) {
       showPatientToast('Payment failed. Please try again.', 'error');
     } finally {

@@ -9,12 +9,12 @@ export const securityHeadersMiddleware = helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", 'https://sdk.cashfree.com', 'https://checkout.razorpay.com'],
+      scriptSrc: ["'self'", "'unsafe-inline'", 'https://checkout.razorpay.com'],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
       imgSrc: ["'self'", 'data:', 'https:', 'blob:'],
       connectSrc: ["'self'", 'https:', 'wss:', 'ws:'],
-      frameSrc: ["'self'", 'https://sdk.cashfree.com', 'https://api.cashfree.com', 'https://checkout.razorpay.com'],
+      frameSrc: ["'self'", 'https://checkout.razorpay.com'],
       objectSrc: ["'none'"],
       upgradeInsecureRequests: [],
     },
@@ -126,7 +126,7 @@ function containsMaliciousPayload(value: any): boolean {
 }
 
 // Signed provider webhooks are verified cryptographically and must not be altered/blocked by the WAF.
-const WAF_EXEMPT = [/^\/api\/v1\/payments\/(dodo|cashfree|razorpay)\/webhook/];
+const WAF_EXEMPT = [/^\/api\/v1\/payments\/(dodo|razorpay)\/webhook/];
 
 export const wafInspectionMiddleware = (req: Request, res: Response, next: NextFunction) => {
   if (WAF_EXEMPT.some((re) => re.test(req.path))) return next();

@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
@@ -118,18 +117,8 @@ export const HospitalOnboarding: React.FC = () => {
   const [initialDoctorSpecialty, setInitialDoctorSpecialty] = useState('General Medicine');
   const [initialDoctorRoom, setInitialDoctorRoom] = useState('Cabin 1');
 
-  // Step 3: Payment Gateway (Dodo Payments, Cashfree)
-  const [paymentGateway, setPaymentGateway] = useState<'DODOPAYMENTS' | 'CASHFREE'>(
-    currencyCode === 'INR' ? 'CASHFREE' : 'DODOPAYMENTS'
-  );
-
-  useEffect(() => {
-    if (currencyCode === 'INR') {
-      setPaymentGateway('CASHFREE');
-    } else {
-      setPaymentGateway('DODOPAYMENTS');
-    }
-  }, [currencyCode]);
+  // Step 3: Payment gateway: Dodo Payments for every currency
+  const paymentGateway = 'DODOPAYMENTS' as const;
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvc, setCardCvc] = useState('');
@@ -142,8 +131,6 @@ export const HospitalOnboarding: React.FC = () => {
   const [upiVpa, setUpiVpa] = useState('');
   const [autopayConsent, setAutopayConsent] = useState(true);
   const [paymentCancelledNotice, setPaymentCancelledNotice] = useState<string | null>(null);
-  const [showCashfreeModal, setShowCashfreeModal] = useState(false);
-  const [isApprovingCashfree, setIsApprovingCashfree] = useState(false);
 
   // Card input formatters & card brand detection
   const handleCardNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -237,7 +224,7 @@ export const HospitalOnboarding: React.FC = () => {
     }
   };
 
-  // Handle Official Cashfree or Dodo Payments Return Callback (?cf_order_id=... or ?dodo_order_id=...)
+  // Handle the Dodo Payments return callback (?dodo_order_id=...)
   useEffect(() => {
     const cfOrderId = searchParams.get('dodo_order_id');
     const pendingRaw = typeof window !== 'undefined' ? sessionStorage.getItem('queueless_pending_onboarding') : null;
@@ -289,7 +276,7 @@ export const HospitalOnboarding: React.FC = () => {
           autopay: {
             status: 'ACTIVE',
             mandateId: cfOrderId,
-            mode: 'CASHFREE_HOSTED',
+            mode: 'DODO_HOSTED',
             amountDueToday: 0,
             recurringAmount: saved.totalAmount || 0,
             trialDaysRemaining: 14,
@@ -365,11 +352,11 @@ export const HospitalOnboarding: React.FC = () => {
 
     // Prepare AutoPay Record
     const cleanCardDigits = cardNumber.replace(/\s/g, '');
-    const brandInfo = paymentMode === 'CARD' ? getCardBrand(cardNumber) : { name: 'UPI AutoPay (Cashfree)', badge: 'CASHFREE', color: 'bg-emerald-600 text-white' };
+    const brandInfo = paymentMode === 'CARD' ? getCardBrand(cardNumber) : { name: 'UPI AutoPay (Dodo)', badge: 'DODO', color: 'bg-emerald-600 text-white' };
     const maskedInstrument = paymentMode === 'CARD'
       ? `•••• ${cleanCardDigits.slice(-4) || '4242'}`
       : upiVpa.trim();
-    const mandateId = 'CF-MND-' + Math.floor(100000 + Math.random() * 900000);
+    const mandateId = 'MND-' + Math.floor(100000 + Math.random() * 900000);
     const nextBillingDate = new Date(Date.now() + 14 * 86400000).toLocaleDateString('en-US', {
       day: 'numeric',
       month: 'short',
@@ -1852,120 +1839,6 @@ export const HospitalOnboarding: React.FC = () => {
         </div>
       </main>
 
-      {/* Official Cashfree AutoPay & NPCI e-Mandate Dashboard Modal */}
-      {showCashfreeModal && typeof document !== 'undefined' && createPortal(
-        <div 
-          className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isApprovingCashfree) setShowCashfreeModal(false);
-          }}
-        >
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 text-slate-900 dark:text-white shadow-2xl relative space-y-4 my-auto max-h-[92vh] overflow-y-auto">
-            {/* Cashfree Official Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black text-sm shadow-md">
-                  CF
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-black text-sm text-slate-900 dark:text-white">Cashfree Payments</span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-black uppercase">
-                      NPCI UPI AutoPay
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-emerald-600" />
-                    <span>Official RBI & NPCI e-Mandate Rail • 256-Bit SSL</span>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isApprovingCashfree}
-                onClick={() => setShowCashfreeModal(false)}
-                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center font-bold text-xs"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* AutoPay Mandate Order Summary */}
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Hospital Facility:</span>
-                <span className="font-bold text-slate-900 dark:text-white">{hospitalName || 'Queueless Medical Center'}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Chosen Plan:</span>
-                <span className="font-bold text-blue-600 dark:text-blue-400">{selectedPlan.name} ({selectedCurrency.symbol}{totalAmount.toLocaleString()} / {billingCycle === 'ANNUAL' ? 'year' : 'month'})</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">AutoPay Pre-Auth Due Today:</span>
-                <span className="font-black text-emerald-600 dark:text-emerald-400 text-sm">₹0.00 (Zero Debited)</span>
-              </div>
-              <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-800 pt-2 text-[11px]">
-                <span className="text-slate-500 dark:text-slate-400">Target UPI VPA:</span>
-                <span className="font-mono font-bold text-slate-900 dark:text-white">{upiVpa}</span>
-              </div>
-            </div>
-
-            {/* QR Code & App Status */}
-            <div className="p-4 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 flex flex-col items-center justify-center text-center space-y-2">
-              <div className="w-28 h-28 bg-white p-2 rounded-xl border border-slate-200 shadow-md flex items-center justify-center relative">
-                <QRCodeCanvas value={`upi://mandate?pa=cashfree@hdfcbank&pn=Queueless%20Health&mc=5499&tid=CF${Date.now()}&tr=CFMND${Date.now()}&tn=Queueless%2014-Day%20Pilot%20AutoPay&am=0.00&cu=INR`} size={96} />
-                {isApprovingCashfree && (
-                  <div className="absolute inset-0 bg-emerald-600/90 rounded-xl flex items-center justify-center text-white animate-fade-in">
-                    <CheckCircle2 className="w-10 h-10 animate-bounce" />
-                  </div>
-                )}
-              </div>
-              <div>
-                <p className="text-xs font-black text-slate-900 dark:text-white">
-                  {isApprovingCashfree ? 'NPCI Rail Confirming AutoPay Mandate...' : 'Scan via Google Pay / PhonePe / Paytm / BHIM'}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Or approve the notification sent to <strong>{upiVpa}</strong>
-                </p>
-              </div>
-            </div>
-
-            {/* Interactive Authorization Action Button */}
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                disabled={isApprovingCashfree}
-                onClick={async () => {
-                  setIsApprovingCashfree(true);
-                  setTimeout(async () => {
-                    await executeSubscriptionProvisioning();
-                    setIsApprovingCashfree(false);
-                    setShowCashfreeModal(false);
-                  }, 1200);
-                }}
-                className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs rounded-xl shadow-lg shadow-emerald-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98"
-              >
-                {isApprovingCashfree ? (
-                  <>
-                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Confirming Mandate with NPCI & Cashfree...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Authorize UPI AutoPay Mandate (₹0 Today) ➔</span>
-                  </>
-                )}
-              </button>
-
-              <p className="text-[10px] text-center text-slate-400">
-                ✓ Powered by Cashfree Payments • Official RBI & NPCI e-Mandate Rail. ₹0 debited today. 14-day free pilot.
-              </p>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
 
       <CommercialFooter />
     </div>

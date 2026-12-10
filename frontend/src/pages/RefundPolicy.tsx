@@ -57,7 +57,7 @@ export const RefundPolicy: React.FC = () => {
               <span>•</span>
               <span><strong>Last Updated:</strong> November 25, 2026</span>
               <span>•</span>
-              <span><strong>Supported Gateways:</strong> Cashfree & Dodo Payments</span>
+              <span><strong>Supported Gateways:</strong> Dodo Payments</span>
               <span>•</span>
               <span className="text-emerald-700 dark:text-emerald-400 font-semibold">30-Day Money-Back Guarantee</span>
             </div>
@@ -187,7 +187,7 @@ export const RefundPolicy: React.FC = () => {
                   <span>IMPORTANT: Patient Consultation Fees Are Not Processed by Queueless</span>
                 </div>
                 <p>
-                  Patient consultation fees (doctor fees) are processed <strong>directly between the patient and the hospital</strong> using the hospital's own Cashfree or UPI payment credentials. These funds go directly to the hospital's bank account — Queueless never holds, routes, or touches these funds.
+                  Patient consultation fees (doctor fees) are processed <strong>directly between the patient and the hospital</strong> using the hospital's own payment gateway or UPI credentials. These funds go directly to the hospital's bank account — Queueless never holds, routes, or touches these funds.
                 </p>
                 <p>
                   Therefore, refunds for consultation fees must be requested directly from the respective hospital or clinic. Queueless cannot process refunds for payments it did not receive.
@@ -252,7 +252,7 @@ export const RefundPolicy: React.FC = () => {
                   </p>
                 </div>
                 <p className="text-slate-500 dark:text-slate-400">
-                  Dedicated assistance for Cashfree UPI, Dodo Payments, Cards, Net Banking & Bank Transfer Invoicing.
+                  Dedicated assistance for Dodo Payments, UPI, Cards, Net Banking & Bank Transfer Invoicing.
                 </p>
                 <p className="text-slate-500 dark:text-slate-400">
                   Response SLA: Acknowledgment within 24 hours; refund initiated within 48 hours of approval.

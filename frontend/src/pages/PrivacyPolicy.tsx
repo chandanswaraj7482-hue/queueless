@@ -166,7 +166,7 @@ export const PrivacyPolicy: React.FC = () => {
               <ul className="space-y-2 list-disc pl-5 text-slate-600 dark:text-slate-400">
                 <li><strong>Patient Demographics:</strong> Full name, verified mobile number (with country code), age, gender, blood group, and address.</li>
                 <li><strong>Visit Information:</strong> Visit classification (New OPD Consultation or Free Follow-Up Review), chief complaints/symptoms, selected doctor, selected service, emergency contact details.</li>
-                <li><strong>Payment Information:</strong> Transaction IDs, payment method (UPI/Card/Cash), consultation fee amount, and payment status. Note: Raw payment card numbers, CVV, or banking PINs are NEVER stored on our servers — these are processed exclusively by PCI-DSS Level 1 certified payment gateways (Cashfree/Dodo Payments).</li>
+                <li><strong>Payment Information:</strong> Transaction IDs, payment method (UPI/Card/Cash), consultation fee amount, and payment status. Note: Raw payment card numbers, CVV, or banking PINs are NEVER stored on our servers — these are processed exclusively by PCI-DSS Level 1 certified payment gateways (Dodo Payments).</li>
                 <li><strong>Health Vault Credentials:</strong> If you create a Patient Vault account, we store your hashed PIN/password (never in plain text) to secure access to your consultation history.</li>
               </ul>
 
@@ -174,7 +174,7 @@ export const PrivacyPolicy: React.FC = () => {
               <ul className="space-y-2 list-disc pl-5 text-slate-600 dark:text-slate-400">
                 <li><strong>Institutional Data:</strong> Hospital name, address, contact phone, operating hours, logo, and clinic slug/identifier.</li>
                 <li><strong>Healthcare Provider Credentials:</strong> Doctor names, medical registration numbers, specialties, consultation room assignments, PIN codes, and consultation fee structures.</li>
-                <li><strong>Payment Gateway Configuration:</strong> Hospital-configured payment gateway API credentials (Cashfree AppID/Secret, UPI VPA, bank account details) — stored encrypted in our database exclusively for routing patient payments directly to the hospital's own bank account.</li>
+                <li><strong>Payment Gateway Configuration:</strong> Hospital-configured payment gateway API credentials (Dodo or Razorpay keys, UPI VPA, bank account details) — stored encrypted in our database exclusively for routing patient payments directly to the hospital's own bank account.</li>
               </ul>
 
               <h3 className="font-bold text-xs uppercase tracking-wide text-slate-900 dark:text-slate-200 mt-4">3.3 Automatically Collected Data</h3>
@@ -230,7 +230,7 @@ export const PrivacyPolicy: React.FC = () => {
               <p>We share your data only in the following strictly limited circumstances:</p>
               <ul className="space-y-2 list-disc pl-5 text-slate-600 dark:text-slate-400">
                 <li><strong>Subscribing Hospital:</strong> Patient data provided during check-in is shared with the hospital that the patient is visiting — including doctors, receptionists, and administrative staff — strictly for clinical and billing purposes.</li>
-                <li><strong>Payment Processors:</strong> Transaction data is shared with <strong>Cashfree Payments</strong> and/or <strong>Dodo Payments</strong> solely for the purpose of processing UPI, card, and netbanking transactions. These processors are PCI-DSS Level 1 certified. Patient payments route directly to the hospital's own bank account — Queueless never holds patient funds.</li>
+                <li><strong>Payment Processors:</strong> Transaction data is shared with <strong>Dodo Payments</strong> (or the hospital's own Razorpay account) solely for the purpose of processing UPI, card, and netbanking transactions. These processors are PCI-DSS Level 1 certified. Patient payments route directly to the hospital's own bank account — Queueless never holds patient funds.</li>
                 <li><strong>Cloud Infrastructure Providers:</strong> We use <strong>Vercel</strong> (for serverless compute), <strong>Neon.tech</strong> (for PostgreSQL database), and <strong>Cloudflare</strong> (for DDoS protection and CDN). All infrastructure providers maintain SOC-2 Type II certifications.</li>
                 <li><strong>Email/Communication Services:</strong> We use <strong>Resend</strong> and <strong>Brevo SMTP</strong> exclusively for transactional emails such as queue confirmations and appointment reminders. We NEVER send marketing emails without explicit opt-in consent.</li>
                 <li><strong>Legal Obligations:</strong> We may disclose information if required by applicable law, court order, government regulation, or valid legal process (e.g., subpoena, search warrant) under Indian, US, or EU jurisdictions.</li>
@@ -417,9 +417,9 @@ export const PrivacyPolicy: React.FC = () => {
                 All patient consultation fee transactions (UPI, credit/debit card, net banking, or cash at desk) operate under our strict <strong>Zero Fund Custody Guarantee</strong>:
               </p>
               <ul className="space-y-1.5 list-disc pl-5 text-slate-600 dark:text-slate-400">
-                <li><strong>100% Direct Settlement:</strong> Consultation fees settle directly into the subscribing hospital's own verified merchant bank account via their self-configured Cashfree API credentials.</li>
+                <li><strong>100% Direct Settlement:</strong> Consultation fees settle directly into the subscribing hospital's own verified merchant bank account via their self-configured payment gateway credentials.</li>
                 <li><strong>Zero Intermediate Escrow:</strong> Queueless never holds, routes, pools, or intermediates patient medical funds at any stage.</li>
-                <li><strong>Hospital Self-Configuration:</strong> Each hospital independently configures their own payment gateway credentials (Cashfree AppID/Secret or Direct UPI VPA) through the Hospital Admin Dashboard.</li>
+                <li><strong>Hospital Self-Configuration:</strong> Each hospital independently configures their own payment gateway credentials (Dodo, Razorpay or Direct UPI VPA) through the Hospital Admin Dashboard.</li>
                 <li><strong>Software Licensing Only:</strong> Payments made by hospitals to Queueless represent pure SaaS software licensing fees processed via PCI-DSS Level 1 compliant processors.</li>
               </ul>
             </section>

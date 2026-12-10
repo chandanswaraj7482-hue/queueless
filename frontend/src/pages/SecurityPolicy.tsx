@@ -26,8 +26,8 @@ export const SecurityPolicy: React.FC = () => {
     <div className="min-h-screen bg-[#FAFBFC] dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans relative overflow-x-clip flex flex-col transition-colors duration-200">
       <SeoHead
         title="Security Architecture & Compliance | Queueless Healthcare OS — PCI-DSS, HIPAA, DPDP 2023 & ABDM"
-        description="Enterprise healthcare security architecture for Queueless OS: TLS 1.3, AES-256 encryption, zero-custody multi-gateway payments (Cashfree, Razorpay, Dodo Payments, Direct UPI), RBAC, and DPDP/HIPAA/ABDM alignment."
-        keywords="queueless security architecture, hipaa technical safeguards, abdm m1 m2 security, dpdp act 2023 security, pci-dss healthcare payments, cashfree razorpay dodo security"
+        description="Enterprise healthcare security architecture for Queueless OS: TLS 1.3, AES-256 encryption, zero-custody multi-gateway payments (Dodo Payments, Razorpay, Direct UPI), RBAC, and DPDP/HIPAA/ABDM alignment."
+        keywords="queueless security architecture, hipaa technical safeguards, abdm m1 m2 security, dpdp act 2023 security, pci-dss healthcare payments, dodo razorpay payment security"
         canonical="https://queueless-os.vercel.app/security"
         breadcrumbs={[{ name: 'Security & Compliance', item: '/security' }]}
       />
@@ -101,13 +101,13 @@ export const SecurityPolicy: React.FC = () => {
               </p>
               <ul className="space-y-2 list-disc pl-5 text-emerald-950/85 dark:text-emerald-100/85">
                 <li>
-                  <strong>Hospital-Owned Payment Gateways:</strong> Hospitals self-configure their own merchant credentials (Cashfree App ID & Secret, Razorpay Key ID & Secret, Dodo Payments API Key, or Direct Hospital UPI VPA) inside their Hospital Admin Dashboard. Patient consultation fees settle directly into the hospital's own bank account. Queueless retains 0% commission and never acts as a payment aggregator or custodian of patient funds.
+                  <strong>Hospital-Owned Payment Gateways:</strong> Hospitals self-configure their own merchant credentials (Dodo Payments API Key, Razorpay Key ID & Secret, or Direct Hospital UPI VPA) inside their Hospital Admin Dashboard. Patient consultation fees settle directly into the hospital's own bank account. Queueless retains 0% commission and never acts as a payment aggregator or custodian of patient funds.
                 </li>
                 <li>
-                  <strong>PCI-DSS Level 1 Tokenization:</strong> Raw card numbers, CVVs, net-banking credentials, and UPI PINs never touch Queueless servers. All sensitive payment inputs are captured inside PCI-DSS Level 1 certified checkout environments operated by Dodo Payments, Cashfree, Razorpay, or the patient's own NPCI UPI app.
+                  <strong>PCI-DSS Level 1 Tokenization:</strong> Raw card numbers, CVVs, net-banking credentials, and UPI PINs never touch Queueless servers. All sensitive payment inputs are captured inside PCI-DSS Level 1 certified checkout environments operated by Dodo Payments, Razorpay, or the patient's own NPCI UPI app.
                 </li>
                 <li>
-                  <strong>Cryptographic Webhook Verification:</strong> Payment confirmation webhooks (including Dodo Payments, Cashfree, and Razorpay HMAC-SHA256 signatures) are verified server-side before activating workspaces or issuing confirmed queue tokens.
+                  <strong>Cryptographic Webhook Verification:</strong> Payment confirmation webhooks (including Dodo Payments and Razorpay HMAC-SHA256 signatures) are verified server-side before activating workspaces or issuing confirmed queue tokens.
                 </li>
               </ul>
             </section>

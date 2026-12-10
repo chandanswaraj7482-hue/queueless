@@ -138,7 +138,7 @@ export function findPatient(req: Request, mobile: string | null | undefined): Pr
 // Response sanitizers — never send credentials or gateway secrets to a browser.
 // ---------------------------------------------------------------------------
 const SECRET_SETTING_KEY = /(secret|password|passwd|apikey|api_key|privatekey|private_key|token|webhook)/i;
-const SAFE_SETTING_KEYS = new Set(['razorpayKeyId', 'cashfreeAppId']); // public identifiers
+const SAFE_SETTING_KEYS = new Set(['razorpayKeyId']); // public identifiers
 
 export function sanitizeSettings(settings: any): any {
   if (!settings) return settings;

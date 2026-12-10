@@ -184,7 +184,7 @@ export const PrescriptionView: React.FC = () => {
             <div className="text-[11px] text-slate-600 font-medium">
               {rx.patient?.age ? `${rx.patient?.age} yrs` : 'Age N/A'} • {rx.patient?.gender || 'Patient'}
               {rx.patient?.bloodGroup && ` • Blood: ${rx.patient?.bloodGroup}`}
-              {rx.patient?.mobile && ` • +91 ${rx.patient?.mobile}`}
+              {rx.patient?.mobile && ` • ${/^\s*\+/.test(rx.patient.mobile) ? rx.patient.mobile : `+91 ${rx.patient.mobile}`}`}
             </div>
           </div>
         </div>

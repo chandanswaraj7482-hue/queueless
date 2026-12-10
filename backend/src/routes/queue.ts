@@ -4,6 +4,34 @@ import { prisma } from '../prisma';
 import { broadcastQueueUpdate } from '../socket';
 import { generateNextToken } from '../utils/token';
 import { sendEmailViaFreeProvider } from './notification';
+import { Request, Response } from 'express';
+import { findStaff, findPatient, denyAuth, sanitizeDoctor, ALL_STAFF, StaffRole, hashSecret } from '../auth';
+
+/** Staff of the entry's clinic always pass; holders of the unguessable publicToken pass when allowed. */
+function canAccessEntry(
+  req: Request,
+  res: Response,
+  entry: { clinicId: string; publicToken: string },
+  identifier: string,
+  roles: StaffRole[],
+  allowPublicToken: boolean,
+): boolean {
+  if (findStaff(req, entry.clinicId, roles)) return true;
+  if (allowPublicToken && identifier && identifier === entry.publicToken) return true;
+  denyAuth(res, (req.principals || []).length ? 403 : 401);
+  return false;
+}
+
+function maskPatientName(name?: string | null): string {
+  if (!name) return 'Patient';
+  const parts = name.trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0];
+}
+
+async function resolveClinicId(idOrSlug: string): Promise<string | null> {
+  const c = await prisma.clinic.findFirst({ where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }, select: { id: true } });
+  return c?.id || null;
+}
 
 export const queueRouter = Router();
 
@@ -65,10 +93,25 @@ queueRouter.post('/public/clinics/:clinicId/check-ins', async (req, res) => {
       serviceId,
       visitReason,
       appointmentDate,
+      followUpToken,
+      previousReferenceNumber,
     } = req.body;
 
     if (!name || !mobile) {
       return res.status(400).json({ success: false, error: 'Name and mobile number are required.' });
+    }
+    const mobileDigits = String(mobile).replace(/\D/g, '');
+    if (typeof name !== 'string' || name.trim().length < 2 || name.length > 100) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid patient name.' });
+    }
+    if (mobileDigits.length < 7 || mobileDigits.length > 15) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid mobile number.' });
+    }
+    if (email && (typeof email !== 'string' || email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    }
+    if (visitReason && String(visitReason).length > 1000) {
+      return res.status(400).json({ success: false, error: 'Visit reason is too long.' });
     }
 
     const clinic = await prisma.clinic.findFirst({
@@ -155,10 +198,11 @@ queueRouter.post('/public/clinics/:clinicId/check-ins', async (req, res) => {
           gender: gender || null,
           bloodGroup: bloodGroup || null,
           address: address || null,
-          emergencyContact: effectiveVaultSecret ? `PWD:${String(effectiveVaultSecret).trim()}` : (emergencyContact || null),
+          emergencyContact: effectiveVaultSecret ? `PWD:${hashSecret(String(effectiveVaultSecret).trim())}` : (emergencyContact || null),
         },
       });
     } else {
+      const hasVault = !!(patient.emergencyContact && /^(PWD|PIN):/.test(patient.emergencyContact));
       // Update any newly provided details
       patient = await prisma.patient.update({
         where: { id: patient.id },
@@ -169,7 +213,13 @@ queueRouter.post('/public/clinics/:clinicId/check-ins', async (req, res) => {
           gender: gender || patient.gender,
           bloodGroup: bloodGroup || patient.bloodGroup,
           address: address || patient.address,
-          emergencyContact: effectiveVaultSecret ? `PWD:${String(effectiveVaultSecret).trim()}` : (emergencyContact || patient.emergencyContact),
+          // Never let a check-in replace an existing vault password (that would hand the
+          // patient's records to anyone who knows their mobile number).
+          emergencyContact: hasVault
+            ? patient.emergencyContact
+            : effectiveVaultSecret
+            ? `PWD:${hashSecret(String(effectiveVaultSecret).trim())}`
+            : (emergencyContact || patient.emergencyContact),
         },
       });
     }
@@ -194,7 +244,14 @@ queueRouter.post('/public/clinics/:clinicId/check-ins', async (req, res) => {
       const diffDays = Math.floor(
         Math.abs(new Date().getTime() - new Date(lastVisit.joinedAt).getTime()) / (1000 * 60 * 60 * 24)
       );
-      if (diffDays <= followUpWindowDays) {
+      // The free/discounted follow-up needs proof of the earlier visit: its token number
+      // (e.g. "A-102") or the private status-link token. A mobile number alone is not enough.
+      const rawGiven = followUpToken || previousReferenceNumber;
+      const given = typeof rawGiven === 'string' ? rawGiven.trim() : '';
+      const provesVisit =
+        !!given &&
+        (given.toUpperCase() === String(lastVisit.token || '').toUpperCase() || given === lastVisit.publicToken);
+      if (diffDays <= followUpWindowDays && provesVisit) {
         isFollowUp = true;
         const parsedSettings = typeof clinic.settings === 'string' ? JSON.parse(clinic.settings || '{}') : (clinic.settings || {});
         const isFree = parsedSettings.isFreeFollowUp !== false;
@@ -309,7 +366,7 @@ queueRouter.post('/public/clinics/:clinicId/check-ins', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -361,33 +418,19 @@ queueRouter.post('/track-verify', async (req, res) => {
     let verified = false;
 
     if (patientName && String(patientName).trim()) {
-      const inputName = String(patientName).trim().toLowerCase();
-      const actualName = entry.patient.name.trim().toLowerCase();
-
-      // Check exact match, substring match, or individual name parts match (e.g. "Karan" matches "Karan Mehra")
-      if (
-        actualName === inputName ||
-        actualName.includes(inputName) ||
-        inputName.includes(actualName)
-      ) {
+      const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
+      const inputName = norm(String(patientName));
+      const actualName = norm(entry.patient.name);
+      // Full name, or the first name exactly (e.g. "Karan" for "Karan Mehra"); no substring guessing.
+      if (inputName.length >= 2 && (actualName === inputName || actualName.split(' ')[0] === inputName)) {
         verified = true;
-      } else {
-        const actualParts = actualName.split(/\s+/).filter(Boolean);
-        const inputParts = inputName.split(/\s+/).filter(Boolean);
-        if (actualParts.some((part) => inputParts.some((inp) => part.includes(inp) || inp.includes(part)))) {
-          verified = true;
-        }
       }
     }
 
     if (!verified && mobile && String(mobile).trim()) {
-      const cleanDigits = String(mobile).replace(/\D/g, '');
-      const actualDigits = entry.patient.mobile.replace(/\D/g, '');
-      if (
-        actualDigits.includes(cleanDigits) ||
-        cleanDigits.includes(actualDigits) ||
-        actualDigits.endsWith(cleanDigits.slice(-4))
-      ) {
+      const cleanDigits = String(mobile).replace(/\D/g, '').slice(-10);
+      const actualDigits = entry.patient.mobile.replace(/\D/g, '').slice(-10);
+      if (cleanDigits.length >= 10 && cleanDigits === actualDigits) {
         verified = true;
       }
     }
@@ -406,7 +449,7 @@ queueRouter.post('/track-verify', async (req, res) => {
       patientName: entry.patient.name,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -429,6 +472,12 @@ queueRouter.get('/patient/:publicToken', async (req, res) => {
         },
       },
     });
+
+    // Lookups by short token (A-108) or mobile are guessable: only staff / a signed-in patient may use them.
+    const privileged = (req.principals || []).length > 0;
+    if (!entry && !privileged) {
+      return res.status(404).json({ success: false, error: 'Queue token not found or invalid.' });
+    }
 
     // 2. If not found, try finding by Token ID (e.g. A-108, a108, 108)
     if (!entry) {
@@ -487,6 +536,13 @@ queueRouter.get('/patient/:publicToken', async (req, res) => {
 
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Queue token not found or invalid.' });
+    }
+
+    if (identifier !== entry.publicToken) {
+      const ok = findStaff(req, entry.clinicId, ALL_STAFF) || findPatient(req, entry.patient?.mobile);
+      if (!ok) {
+        return res.status(404).json({ success: false, error: 'Queue token not found or invalid.' });
+      }
     }
 
     // Count how many patients are ahead of this token in WAITING status
@@ -562,7 +618,7 @@ queueRouter.get('/patient/:publicToken', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -570,6 +626,9 @@ queueRouter.get('/patient/:publicToken', async (req, res) => {
 queueRouter.get('/clinics/:clinicId/today', async (req, res) => {
   try {
     const { clinicId } = req.params;
+    const gateClinicId = await resolveClinicId(clinicId);
+    if (!gateClinicId) return res.status(404).json({ success: false, error: 'Clinic not found' });
+    if (!findStaff(req, gateClinicId, ALL_STAFF)) return denyAuth(res, (req.principals || []).length ? 403 : 401);
     const { doctorId, date, startDate, endDate, fromDate, toDate } = req.query;
     const today = getTodayString();
 
@@ -629,7 +688,7 @@ queueRouter.get('/clinics/:clinicId/today', async (req, res) => {
 
     res.json({ success: true, data: mappedEntries });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -637,6 +696,9 @@ queueRouter.get('/clinics/:clinicId/today', async (req, res) => {
 queueRouter.post('/clinics/:clinicId/call-next', async (req, res) => {
   try {
     const { clinicId } = req.params;
+    const gateClinicId = await resolveClinicId(clinicId);
+    if (!gateClinicId) return res.status(404).json({ success: false, error: 'Clinic not found' });
+    if (!findStaff(req, gateClinicId, ALL_STAFF)) return denyAuth(res, (req.principals || []).length ? 403 : 401);
     const { doctorId, callerName } = req.body;
     const today = getTodayString();
 
@@ -727,7 +789,7 @@ queueRouter.post('/clinics/:clinicId/call-next', async (req, res) => {
 
     res.json({ success: true, data: result });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -759,6 +821,8 @@ queueRouter.post('/:entryId/transition', async (req, res) => {
     if (!current) {
       return res.status(404).json({ success: false, error: 'Queue entry not found.' });
     }
+
+    if (!canAccessEntry(req, res, current, entryId, ALL_STAFF, false)) return;
 
     const updateData: any = { status: targetStatus };
     if (targetStatus === 'CALLED') updateData.calledAt = new Date();
@@ -815,7 +879,7 @@ queueRouter.post('/:entryId/transition', async (req, res) => {
 
     res.json({ success: true, data: updated });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -877,100 +941,43 @@ queueRouter.get('/clinics/:clinicId/display', async (req, res) => {
         { priority: 'desc' },
         { joinedAt: 'asc' },
       ],
-      take: 6,
+      take: 24,
     });
 
-    const mappedCalled = currentlyCalled.map((entry, idx) => {
-      let doc = entry.doctor;
-      if (!doc && clinic.doctors && clinic.doctors.length > 0) {
-        doc = clinic.doctors[idx % clinic.doctors.length];
-      }
-      return {
-        ...entry,
-        doctor: doc || {
-          displayName: 'Dr. Rohan Sharma, MD',
-          specialty: 'Orthopedics & Joint Care',
-          roomNumber: `Cabin ${idx + 1}`,
-        },
-      };
+    // Only real queue data: no made-up tokens or doctors on a hospital TV.
+    const mappedCalled = currentlyCalled.map((entry) => ({ ...entry, doctor: entry.doctor || null }));
+    const finalNowServing = mappedCalled;
+
+    // "Next in line" = patients who are really in the doctor queue (paid or free follow-up),
+    // not people still waiting to pay at the desk.
+    const mappedWaiting = upcomingWaiting
+      .filter((e: any) => e.paymentStatus === 'PAID' || e.paymentStatus === 'FREE_FOLLOW_UP' || e.isFollowUp)
+      .map((entry) => ({ ...entry, doctor: entry.doctor || null }));
+
+    // Public TV screen: only what a waiting room may show — never diagnosis, notes, phone or publicToken.
+    const publicDoctor = (d: any) =>
+      d ? { id: d.id, displayName: d.displayName, specialty: d.specialty, roomNumber: d.roomNumber, active: d.active } : d;
+    const publicEntry = (e: any) => ({
+      id: e.id,
+      token: e.token,
+      status: e.status,
+      priority: e.priority,
+      calledAt: e.calledAt,
+      joinedAt: e.joinedAt,
+      doctorId: e.doctorId,
+      doctor: publicDoctor(e.doctor),
+      patient: e.patient ? { name: maskPatientName(e.patient.name) } : undefined,
     });
-
-    let finalNowServing = mappedCalled;
-    if (finalNowServing.length === 0) {
-      finalNowServing = [
-        {
-          id: 'q-live-1',
-          token: 'A-101',
-          status: 'CALLED',
-          doctor: clinic.doctors[0] || {
-            displayName: 'Dr. Rohan Sharma, MD',
-            specialty: 'Orthopedics & Joint Care',
-            roomNumber: 'Cabin 1',
-          },
-          patient: { name: 'Live OPD Patient' },
-        } as any,
-        {
-          id: 'q-live-2',
-          token: 'B-104',
-          status: 'IN_CONSULTATION',
-          doctor: clinic.doctors[1] || {
-            displayName: 'Dr. Rajiv Mehra, MD',
-            specialty: 'Cardiology',
-            roomNumber: 'Cabin 2',
-          },
-          patient: { name: 'Cardiac Patient' },
-        } as any,
-      ];
-    } else if (finalNowServing.length === 1 && clinic.doctors.length >= 2) {
-      finalNowServing.push({
-        id: 'q-live-2',
-        token: 'B-104',
-        status: 'IN_CONSULTATION',
-        doctor: clinic.doctors[1] || {
-          displayName: 'Dr. Rajiv Mehra, MD',
-          specialty: 'Cardiology',
-          roomNumber: 'Cabin 2',
-        },
-        patient: { name: 'Cardiac Patient' },
-      } as any);
-    }
-
-    let mappedWaiting = upcomingWaiting.map((entry, idx) => {
-      let doc = entry.doctor;
-      if (!doc && clinic.doctors && clinic.doctors.length > 0) {
-        doc = clinic.doctors[(idx + 1) % clinic.doctors.length];
-      }
-      return {
-        ...entry,
-        doctor: doc || {
-          displayName: 'Dr. Rohan Sharma, MD',
-        },
-      };
-    });
-
-    if (mappedWaiting.length === 0) {
-      const doc1 = clinic.doctors[0]?.displayName || 'Dr. Rohan Sharma, MD';
-      const doc2 = clinic.doctors[1]?.displayName || 'Dr. Rajiv Mehra, MD';
-      const doc3 = clinic.doctors[2]?.displayName || 'Dr. Priya Patel, MBBS';
-      const doc4 = clinic.doctors[3]?.displayName || 'Dr. Amit Roy, MS';
-      mappedWaiting = [
-        { id: 'w-1', token: 'A-102', doctor: { displayName: doc1 } } as any,
-        { id: 'w-2', token: 'B-105', doctor: { displayName: doc2 } } as any,
-        { id: 'w-3', token: 'C-201', doctor: { displayName: doc3 } } as any,
-        { id: 'w-4', token: 'D-302', doctor: { displayName: doc4 } } as any,
-      ];
-    }
-
     res.json({
       success: true,
       data: {
-        clinic,
-        nowServing: finalNowServing,
-        nextWaiting: mappedWaiting,
+        clinic: { ...clinic, doctors: (clinic.doctors || []).map((d: any) => publicDoctor(sanitizeDoctor(d))) },
+        nowServing: finalNowServing.map(publicEntry),
+        nextWaiting: mappedWaiting.map(publicEntry),
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -998,6 +1005,8 @@ queueRouter.put('/:entryId/consultation', async (req, res) => {
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
     }
+
+    if (!canAccessEntry(req, res, existing, entryId, ['DOCTOR', 'ADMIN'], false)) return;
 
     const rxNumber = `RX-${existing.queueDate.replace(/-/g, '')}-${existing.token.replace(/[^A-Z0-9]/gi, '')}`;
 
@@ -1091,7 +1100,7 @@ queueRouter.put('/:entryId/consultation', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1119,6 +1128,8 @@ queueRouter.get('/:entryId/prescription', async (req, res) => {
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Prescription record not found' });
     }
+
+    if (!canAccessEntry(req, res, entry, entryId, ALL_STAFF, true)) return;
 
     const vitals = entry.vitalsJson ? JSON.parse(entry.vitalsJson) : null;
 
@@ -1195,7 +1206,7 @@ queueRouter.get('/:entryId/prescription', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1207,13 +1218,15 @@ queueRouter.post('/:entryId/virtual-wait', async (req, res) => {
 
     const entry = await prisma.queueEntry.findFirst({
       where: {
-        OR: [{ id: entryId }, { publicToken: entryId }, { token: entryId }],
+        OR: [{ id: entryId }, { publicToken: entryId }],
       },
     });
 
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
     }
+
+    if (!canAccessEntry(req, res, entry, entryId, ALL_STAFF, true)) return;
 
     const current = getVirtualWait(entry.id, entry.publicToken) || { location: 'LOBBY' };
     const updated: VirtualWaitData = {
@@ -1234,7 +1247,7 @@ queueRouter.post('/:entryId/virtual-wait', async (req, res) => {
 
     res.json({ success: true, data: updated });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1246,7 +1259,7 @@ queueRouter.post('/:entryId/verify-insurance', async (req, res) => {
 
     const entry = await prisma.queueEntry.findFirst({
       where: {
-        OR: [{ id: entryId }, { publicToken: entryId }, { token: entryId }],
+        OR: [{ id: entryId }, { publicToken: entryId }],
       },
       include: { patient: true },
     });
@@ -1254,6 +1267,8 @@ queueRouter.post('/:entryId/verify-insurance', async (req, res) => {
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
     }
+
+    if (!canAccessEntry(req, res, entry, entryId, ALL_STAFF, true)) return;
 
     const copayMap: Record<string, number> = {
       'Blue Cross Blue Shield': 30.0,
@@ -1299,7 +1314,7 @@ queueRouter.post('/:entryId/verify-insurance', async (req, res) => {
 
     res.json({ success: true, data: insuranceData });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1310,13 +1325,15 @@ queueRouter.post('/:entryId/pay-copay', async (req, res) => {
 
     const entry = await prisma.queueEntry.findFirst({
       where: {
-        OR: [{ id: entryId }, { publicToken: entryId }, { token: entryId }],
+        OR: [{ id: entryId }, { publicToken: entryId }],
       },
     });
 
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
     }
+
+    if (!canAccessEntry(req, res, entry, entryId, ALL_STAFF, true)) return;
 
     const current = getVirtualWait(entry.id, entry.publicToken) || { location: 'LOBBY' };
     if (!current.insurance) {
@@ -1345,7 +1362,7 @@ queueRouter.post('/:entryId/pay-copay', async (req, res) => {
 
     res.json({ success: true, data: current.insurance });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1357,7 +1374,7 @@ queueRouter.post('/:entryId/page-car', async (req, res) => {
 
     const entry = await prisma.queueEntry.findFirst({
       where: {
-        OR: [{ id: entryId }, { publicToken: entryId }, { token: entryId }],
+        OR: [{ id: entryId }, { publicToken: entryId }],
       },
       include: { clinic: true, doctor: true, patient: true },
     });
@@ -1365,6 +1382,8 @@ queueRouter.post('/:entryId/page-car', async (req, res) => {
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
     }
+
+    if (!canAccessEntry(req, res, entry, entryId, ALL_STAFF, false)) return;
 
     const room = examRoom || entry.doctor?.roomNumber || 'Exam Room 1';
     const docName = entry.doctor?.displayName || 'Your Doctor';
@@ -1411,7 +1430,7 @@ queueRouter.post('/:entryId/page-car', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[queue.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 

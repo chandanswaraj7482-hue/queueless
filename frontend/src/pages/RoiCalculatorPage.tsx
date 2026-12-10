@@ -145,7 +145,7 @@ export const RoiCalculatorPage: React.FC = () => {
                   step="1"
                   value={doctors}
                   onChange={(e) => setDoctors(Number(e.target.value))}
-                  className="w-full accent-blue-600 cursor-pointer h-2 bg-slate-200 dark:bg-slate-800 rounded-lg"
+                  className="w-full accent-blue-600 cursor-pointer h-2 box-content py-2 bg-clip-content bg-slate-200 dark:bg-slate-800 rounded-lg"
                 />
                 <div className="flex justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
                   <span>1 Solo Practice</span>
@@ -173,7 +173,7 @@ export const RoiCalculatorPage: React.FC = () => {
                   step="10"
                   value={dailyPatients}
                   onChange={(e) => setDailyPatients(Number(e.target.value))}
-                  className="w-full accent-blue-600 cursor-pointer h-2 bg-slate-200 dark:bg-slate-800 rounded-lg"
+                  className="w-full accent-blue-600 cursor-pointer h-2 box-content py-2 bg-clip-content bg-slate-200 dark:bg-slate-800 rounded-lg"
                 />
                 <div className="flex justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
                   <span>20 Patients</span>
@@ -201,7 +201,7 @@ export const RoiCalculatorPage: React.FC = () => {
                   step={selectedCurrency.feeStep}
                   value={consultationFee}
                   onChange={(e) => setConsultationFee(Number(e.target.value))}
-                  className="w-full accent-emerald-600 cursor-pointer h-2 bg-slate-200 dark:bg-slate-800 rounded-lg"
+                  className="w-full accent-emerald-600 cursor-pointer h-2 box-content py-2 bg-clip-content bg-slate-200 dark:bg-slate-800 rounded-lg"
                 />
                 <div className="flex justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
                   <span>{selectedCurrency.symbol}{selectedCurrency.feeMin}</span>

@@ -484,7 +484,7 @@ export const PricingPage: React.FC = () => {
                         type="button"
                         onClick={() => scrollToAddonCard(dot)}
                         aria-label={`Go to addon card ${dot + 1}`}
-                        className={`h-2 rounded-full transition-all cursor-pointer ${activeAddonIndex === dot
+                        className={`tap-dot h-2 rounded-full transition-all cursor-pointer ${activeAddonIndex === dot
                           ? 'w-6 bg-purple-600 dark:bg-purple-400 shadow-xs'
                           : 'w-2 bg-slate-300 dark:bg-slate-700 hover:bg-slate-400'
                           }`}

@@ -1,25 +1,21 @@
 import { Router, Request, Response } from 'express';
 
+import { requireStaff } from '../auth';
+
 export const aiRouter = Router();
 
 // Google AI Studio Gemini API Configuration
 // Loaded with 5 High-Throughput Gemini Keys for 100% Uptime & 5x Quota Rotation
-const GEMINI_KEYS = [
-  'AQ.Ab8RN6I0Hg5j9zLVKEvgptlFRyh3E5nr6XyJi-iAybyf4oXLHQ',
-  'AQ.Ab8RN6IVRvQ1z9aHpRXluJi8kDyBrajsdV8vGGYsxOEvGCrKkQ',
-  'AQ.Ab8RN6LHqNe_HyyzFMCCeGceaOZlhKwX38kIrJRf01AWeA_66Q',
-  'AQ.Ab8RN6LJ2G73M2FGFSEUeOY0uk2fJoHAU74hZopZrHcOEVw7Eg',
-  'AQ.Ab8RN6JQle9UO0QI-gMQmhvRKt1MK_lS47OOdIBMUIqk30NMgA',
-];
+// Keys come from env only: GEMINI_API_KEY (one key or a comma-separated list for rotation).
+const GEMINI_KEYS = String(process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '')
+  .split(',')
+  .map((k) => k.trim())
+  .filter(Boolean);
 
 const GEMINI_API_KEY = GEMINI_KEYS[0] || process.env.GEMINI_API_KEY || '';
 let currentKeyIndex = 0;
 
 function getNextGeminiKey(): string {
-  const envKey = process.env.GEMINI_API_KEY;
-  if (envKey && !GEMINI_KEYS.includes(envKey)) {
-    return envKey;
-  }
   const key = GEMINI_KEYS[currentKeyIndex % GEMINI_KEYS.length];
   currentKeyIndex = (currentKeyIndex + 1) % GEMINI_KEYS.length;
   return key;
@@ -30,6 +26,9 @@ const GEMINI_MODELS = ['gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-2
 
 async function callGemini(prompt: string, systemInstruction?: string): Promise<string> {
   let lastError: any = null;
+  if (GEMINI_KEYS.length === 0) {
+    throw new Error('GEMINI_API_KEY not configured');
+  }
 
   // Try each model and key combination with automatic fallback
   for (const model of GEMINI_MODELS) {
@@ -90,7 +89,7 @@ function generateClinicalFallback(prompt: string): string {
  * 1. AI Clinical Rx Summarizer & Bilingual Patient WhatsApp Explainer
  * Transforms clinical Latin abbreviations (1-0-1, OD, BD, SOS) into crystal-clear patient instructions in Hindi & English.
  */
-aiRouter.post('/summarize-rx', async (req: Request, res: Response) => {
+aiRouter.post('/summarize-rx', requireStaff(['DOCTOR', 'ADMIN']), async (req: Request, res: Response) => {
   try {
     const { patientName, doctorName, diagnosis, medicines, advice, language } = req.body;
 
@@ -134,7 +133,8 @@ Keep it warm, empathetic, and simple for elderly and non-medical patients to und
       summary
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[ai.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -142,7 +142,7 @@ Keep it warm, empathetic, and simple for elderly and non-medical patients to und
  * 2. AI Voice & Raw Clinical Note Structured Extractor
  * Doctor dictates or types quick clinical notes; Gemini extracts Vitals, Diagnosis, Medications table.
  */
-aiRouter.post('/dictate-rx', async (req: Request, res: Response) => {
+aiRouter.post('/dictate-rx', requireStaff(['DOCTOR', 'ADMIN']), async (req: Request, res: Response) => {
   try {
     const { rawNotes } = req.body;
 
@@ -224,7 +224,8 @@ Output strictly valid JSON with no markdown backticks or commentary.
       data: extracted
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[ai.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -274,6 +275,7 @@ Output strictly JSON:
       data: triageResult
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[ai.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });

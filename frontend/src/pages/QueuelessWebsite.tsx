@@ -66,6 +66,10 @@ import { playClinicChime, playClinicVoiceAnnouncement } from '../utils/audio';
 import { CommercialNavbar } from '../components/CommercialNavbar';
 import { CommercialFooter } from '../components/CommercialFooter';
 import { SeoHead } from '../components/SeoHead';
+import { LiveFlowDemo } from '../components/LiveFlowDemo';
+
+// The old dual-device showcase is replaced by LiveFlowDemo; flip to true to bring it back.
+const SHOW_LEGACY_OPD_SHOWCASE = false;
 import { ClinicalReviewsCarousel } from '../components/ClinicalReviewsCarousel';
 import { AnimatedClinicalReels } from '../components/AnimatedClinicalReels';
 import { PhoneCountryInput } from '../components/PhoneCountryInput';
@@ -458,11 +462,11 @@ const DIRECTORY_SITELINKS: DirectorySitelinkItem[] = [
   },
   {
     title: 'Interactive Live OPD Simulator',
-    href: '#interactive-demo',
+    href: '#how-it-works-demo',
     isExternal: false,
     isHash: true,
     desc: 'Test the live end-to-end patient check-in, 1-tap doctor calling, and 55" smart TV synchronization in real time.',
-    slug: '#interactive-demo',
+    slug: '#how-it-works-demo',
   },
   {
     title: 'Hospital ROI & Capex Calculator',
@@ -994,7 +998,62 @@ export const QueuelessWebsite: React.FC = () => {
       return;
     }
     setCheckoutError(null);
-    setShowQuickSimulationPrompt(true);
+    void startSecureCheckout();
+  };
+
+  // Real checkout: hand the form to /signup's provisioning step and pay on Dodo's hosted page.
+  // The workspace is only created after the server confirms the payment.
+  const startSecureCheckout = async () => {
+    setSubscribing(true);
+    const rndPin = () => String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+    try {
+      const cleanSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+      sessionStorage.setItem(
+        'queueless_pending_onboarding',
+        JSON.stringify({
+          hospitalName: hospitalName.trim(),
+          slug: cleanSlug,
+          address: address.trim(),
+          city: city.trim(),
+          phone: `${dialCode} ${phone.trim()}`,
+          adminEmail: adminEmail.trim(),
+          adminPassword: adminPassword.trim(),
+          receptionPin: rndPin(),
+          doctorPin: rndPin(),
+          doctorCabinSlug: 'cabin-1',
+          initialDoctorName: doctorName.trim(),
+          initialDoctorSpecialty: doctorSpecialty.trim(),
+          initialDoctorRoom: doctorRoom.trim() || 'Cabin 1',
+          planId: selectedPlanTemplate.id,
+          billingCycle,
+          currencyCode: selectedCurrency.code,
+          hardwareAddon,
+          totalAmount: totalDueToday,
+        })
+      );
+      const res = await fetch(`${API_BASE_URL}/api/v1/payments/saas/dodo-create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hospitalName: hospitalName.trim(),
+          adminEmail: adminEmail.trim(),
+          amount: Math.max(1, totalDueToday),
+          planId: selectedPlanTemplate.id,
+          billingCycle,
+          currency: selectedCurrency.code,
+        }),
+      });
+      const json = await res.json();
+      if (json.success && json.data?.checkoutUrl) {
+        window.location.href = json.data.checkoutUrl;
+        return;
+      }
+      setCheckoutError(json.error || 'Could not open secure checkout. Please try again.');
+    } catch {
+      setCheckoutError('Could not connect to payment gateway. Please try again.');
+    } finally {
+      setSubscribing(false);
+    }
   };
 
   const handleApproveQuickSubscribe = async () => {
@@ -1013,7 +1072,7 @@ export const QueuelessWebsite: React.FC = () => {
           address: address.trim(),
           phone: `${dialCode} ${phone.trim()}`,
           adminEmail: adminEmail.trim(),
-          adminPassword: adminPassword.trim() || 'admin123',
+          adminPassword: adminPassword.trim(),
           planId: selectedPlanTemplate.id,
           planName: selectedPlanTemplate.name,
           billingCycle,
@@ -1215,11 +1274,11 @@ export const QueuelessWebsite: React.FC = () => {
               className="w-full sm:w-auto"
             >
               <a
-                href="#interactive-demo"
+                href="#how-it-works-demo"
                 className="w-full sm:w-auto px-5 py-3 sm:px-6 sm:py-4 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm transition-all flex items-center justify-center gap-2"
               >
                 <Play className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 fill-blue-600 dark:fill-blue-400 shrink-0" />
-                <span>Experience Live OPD Simulator ➔</span>
+                <span>See how it works ➔</span>
               </a>
             </motion.div>
           </motion.div>
@@ -1249,9 +1308,16 @@ export const QueuelessWebsite: React.FC = () => {
             </span>
           </motion.div>
 
+          {/* Hands-on "how it works" demo: patient phone -> reception -> doctor -> lobby TV */}
+          <div className="mt-8 sm:mt-12 max-w-6xl mx-auto">
+            <LiveFlowDemo embedded />
+          </div>
+
           {/* ============================================================== */}
           {/* INTERACTIVE DUAL-DEVICE HARDWARE MOCKUP (PHONE + LOBBY TV)     */}
           {/* ============================================================== */}
+          {/* Older static showcase, kept in code but off the page (replaced by LiveFlowDemo above). */}
+          {SHOW_LEGACY_OPD_SHOWCASE && (
           <motion.div
             id="interactive-demo"
             initial={{ opacity: 0, y: 32 }}
@@ -1374,7 +1440,7 @@ export const QueuelessWebsite: React.FC = () => {
                       setHeroStep(stepNum);
                       setAutoSlideHero(false);
                     }}
-                    className={`transition-all duration-300 rounded-full cursor-pointer ${heroStep === stepNum
+                    className={`tap-dot transition-all duration-300 rounded-full cursor-pointer ${heroStep === stepNum
                         ? 'w-6 h-1.5 bg-blue-500 shadow-xs'
                         : 'w-1.5 h-1.5 bg-slate-700 hover:bg-slate-500'
                       }`}
@@ -1728,6 +1794,7 @@ export const QueuelessWebsite: React.FC = () => {
             </div>
 
           </motion.div>
+          )}
         </div>
         {/* ============================================================== */}
         {/* CLINICAL TRUST, GOVERNMENT ACCREDITATION & HOSPITAL PARTNERS   */}
@@ -2354,7 +2421,7 @@ export const QueuelessWebsite: React.FC = () => {
             </div>
             <div className="flex flex-col sm:flex-row items-center gap-3 shrink-0 w-full md:w-auto">
               <Link
-                to="/#interactive-demo"
+                to="/#how-it-works-demo"
                 className="w-full sm:w-auto text-center px-6 py-3 bg-white hover:bg-slate-100 text-slate-900 font-black text-xs rounded-xl shadow-lg transition-all active:scale-95 cursor-pointer whitespace-nowrap"
               >
                 Try Live Simulator ➔
@@ -3170,22 +3237,22 @@ export const QueuelessWebsite: React.FC = () => {
                 {/* KPI Metrics Dashboard Mockup */}
                 <div className="md:col-span-6 grid grid-cols-2 gap-3 text-center">
                   <div className="p-4 bg-white dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400">4.8 Mins</div>
+                    <div className="text-xl sm:text-3xl font-black tabular-nums whitespace-nowrap tracking-tight text-emerald-600 dark:text-emerald-400">4.8 Mins</div>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Avg OPD Wait Time</span>
                     <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">-78% vs Industry</span>
                   </div>
                   <div className="p-4 bg-white dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="text-2xl sm:text-3xl font-black text-blue-600 dark:text-blue-400">+₹1,84,000</div>
+                    <div className="text-xl sm:text-3xl font-black tabular-nums whitespace-nowrap tracking-tight text-blue-600 dark:text-blue-400">+₹1,84,000</div>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Monthly Walkouts Saved</span>
                     <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold block mt-0.5">368 Recovered Patients</span>
                   </div>
                   <div className="p-4 bg-white dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400">99.8%</div>
+                    <div className="text-xl sm:text-3xl font-black tabular-nums whitespace-nowrap tracking-tight text-purple-600 dark:text-purple-400">99.8%</div>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Lobby Discipline Score</span>
                     <span className="text-[10px] text-purple-600 dark:text-purple-400 font-bold block mt-0.5">Zero Congestion</span>
                   </div>
                   <div className="p-4 bg-white dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="text-2xl sm:text-3xl font-black text-amber-600 dark:text-amber-400">2.4x</div>
+                    <div className="text-xl sm:text-3xl font-black tabular-nums whitespace-nowrap tracking-tight text-amber-600 dark:text-amber-400">2.4x</div>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Follow-Up Rebooking</span>
                     <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold block mt-0.5">15-Day Policy Engine</span>
                   </div>
@@ -4369,7 +4436,7 @@ export const QueuelessWebsite: React.FC = () => {
                   <div>
                     <span className="text-slate-500 text-[10px] block">Hospital Admin Credentials:</span>
                     <div className="text-slate-800 font-mono text-[11px]">
-                      Username: <strong>admin</strong> • Password: <strong>{adminPassword || 'admin123'}</strong>
+                      Username: <strong>admin</strong> • Password: <strong>{adminPassword ? 'the one you set' : '—'}</strong>
                     </div>
                   </div>
                 </div>

@@ -2,11 +2,138 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../prisma';
 import { broadcastQueueUpdate } from '../socket';
+import { dodoBaseUrl, dodoApiKey } from '../config';
+import {
+  signSession,
+  requireStaff,
+  requireFounder,
+  findStaff,
+  isFounder,
+  denyAuth,
+  sanitizeClinic,
+  sanitizeDoctor,
+  mergeClinicSettings,
+  hashSecret,
+  isHashedSecret,
+  verifySecret,
+} from '../auth';
+import { verifyFirebaseIdToken } from '../firebaseAuth';
+
+// Paths under /clinics that are NOT clinic ids (guards PUT /:clinicId from shadowing them).
+// ---------------------------------------------------------------------------
+// Staff credentials: stored only as scrypt hashes. Old plaintext values still log in once and are
+// upgraded to a hash on that login. Weak factory defaults are flagged so the admin changes them.
+// ---------------------------------------------------------------------------
+const WEAK_DEFAULTS = new Set(['admin123', 'reception123', '1234', 'doctor123', '2026', '0000', 'password']);
+const secretOk = (plain: unknown, stored?: string | null): boolean =>
+  typeof plain === 'string' && plain.length > 0 && !!stored && verifySecret(plain, stored);
+const toStoredSecret = (plain: string) => hashSecret(String(plain).trim());
+const randomPassword = () => crypto.randomBytes(9).toString('base64url'); // 12 chars
+const randomPin = () => String(crypto.randomInt(1000, 10000)); // 4 digits
+
+async function upgradeClinicSecret(clinicId: string, field: 'adminPassword' | 'receptionPassword', plain: string, stored?: string | null) {
+  if (!stored || isHashedSecret(stored)) return;
+  try {
+    await prisma.clinic.update({ where: { id: clinicId }, data: { [field]: toStoredSecret(plain) } });
+  } catch (e) {
+    console.warn('[clinic.ts] secret upgrade failed', e);
+  }
+}
+async function upgradeDoctorSecret(doctorId: string, field: 'pin' | 'password', plain: string, stored?: string | null) {
+  if (!stored || isHashedSecret(stored)) return;
+  try {
+    await prisma.doctor.update({ where: { id: doctorId }, data: { [field]: toStoredSecret(plain) } });
+  } catch (e) {
+    console.warn('[clinic.ts] secret upgrade failed', e);
+  }
+}
+
+/** Checks a clinic login and upgrades plaintext secrets. Returns which credential matched. */
+async function checkClinicLogin(clinic: any, role: string, password: string, doctorId?: string) {
+  if (role === 'RECEPTION') {
+    if (secretOk(password, clinic.receptionPassword)) {
+      await upgradeClinicSecret(clinic.id, 'receptionPassword', password, clinic.receptionPassword);
+      return { ok: true as const };
+    }
+  } else if (role === 'DOCTOR') {
+    const doctors: any[] = (clinic.doctors || []).filter((d: any) => !doctorId || d.id === doctorId);
+    for (const d of doctors) {
+      if (secretOk(password, d.pin)) {
+        await upgradeDoctorSecret(d.id, 'pin', password, d.pin);
+        return { ok: true as const, doctorId: d.id as string };
+      }
+      if (secretOk(password, d.password)) {
+        await upgradeDoctorSecret(d.id, 'password', password, d.password);
+        return { ok: true as const, doctorId: d.id as string };
+      }
+    }
+  }
+  // The hospital admin password opens every role of that hospital.
+  if (secretOk(password, clinic.adminPassword)) {
+    await upgradeClinicSecret(clinic.id, 'adminPassword', password, clinic.adminPassword);
+    return { ok: true as const, doctorId: role === 'DOCTOR' ? (doctorId || clinic.doctors?.[0]?.id) : undefined };
+  }
+  return { ok: false as const };
+}
+
+// ---------------------------------------------------------------------------
+// SaaS checkout verification. /payments/saas/dodo-create-order logs SAAS_CHECKOUT_CREATED with the
+// orderRef; the signed Dodo webhook logs SAAS_CHECKOUT_PAID. Subscribe accepts either that webhook
+// record or a live lookup of the Dodo payment / subscription whose metadata carries the same orderRef.
+// ---------------------------------------------------------------------------
+// Same host the checkout was created on (live in production unless DODO_ENVIRONMENT says test).
+const dodoApiBase = () => dodoBaseUrl();
+async function verifySaasCheckout(
+  paymentRef: unknown,
+  dodoPaymentId: unknown,
+  dodoSubscriptionId: unknown
+): Promise<{ ok: true; orderRef: string; providerId?: string } | { ok: false; error: string }> {
+  const orderRef = typeof paymentRef === 'string' ? paymentRef.trim() : '';
+  if (!/^DODO_SAAS_[A-Za-z0-9_]{6,60}$/.test(orderRef)) {
+    return { ok: false, error: 'Payment not completed. Please finish checkout to activate your workspace.' };
+  }
+  const created = await prisma.auditLog.findFirst({ where: { action: 'SAAS_CHECKOUT_CREATED', entityId: orderRef } });
+  if (!created) return { ok: false, error: 'Unknown checkout. Please start the payment again.' };
+  const used = await prisma.auditLog.findFirst({ where: { action: 'SAAS_CHECKOUT_CONSUMED', entityId: orderRef } });
+  if (used) return { ok: false, error: 'This payment has already been used to create a workspace.' };
+
+  const paidLog = await prisma.auditLog.findFirst({ where: { action: 'SAAS_CHECKOUT_PAID', entityId: orderRef } });
+  if (paidLog) {
+    let providerId: string | undefined;
+    try {
+      providerId = JSON.parse(paidLog.metadata || '{}').providerId;
+    } catch {}
+    return { ok: true, orderRef, providerId };
+  }
+
+  // Webhook may arrive a few seconds after the redirect: ask Dodo directly.
+  const apiKey = dodoApiKey();
+  const subId = typeof dodoSubscriptionId === 'string' && /^[A-Za-z0-9_-]{6,80}$/.test(dodoSubscriptionId) ? dodoSubscriptionId : '';
+  const payId = typeof dodoPaymentId === 'string' && /^[A-Za-z0-9_-]{6,80}$/.test(dodoPaymentId) ? dodoPaymentId : '';
+  if (apiKey && (subId || payId)) {
+    try {
+      const url = subId ? `${dodoApiBase()}/subscriptions/${subId}` : `${dodoApiBase()}/payments/${payId}`;
+      const r = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+      const d: any = await r.json().catch(() => ({}));
+      const status = String(d?.status || '').toLowerCase();
+      const okStatus = subId ? ['active'].includes(status) : ['succeeded'].includes(status);
+      if (r.ok && okStatus && d?.metadata?.orderRef === orderRef) {
+        return { ok: true, orderRef, providerId: subId || payId };
+      }
+    } catch (e) {
+      console.warn('[clinic.ts] Dodo verification failed', e);
+    }
+  }
+  return { ok: false, error: 'We could not confirm your payment yet. Please wait a few seconds and try again.' };
+}
+
+const RESERVED_SEGMENTS = new Set(['offer-bar', 'site-links', 'coupons', 'login', 'subscribe', 'public', 'auth', 'google-login', 'founder-login', 'sales-inquiry']);
+const skipReserved = (req: any, _res: any, next: any) => (RESERVED_SEGMENTS.has(req.params.clinicId) ? next('route') : next());
 
 export const clinicRouter = Router();
 
 // 1. List clinics
-clinicRouter.get('/', async (req, res) => {
+clinicRouter.get('/', requireFounder, async (req, res) => {
   try {
     const clinics = await prisma.clinic.findMany({
       include: {
@@ -16,12 +143,12 @@ clinicRouter.get('/', async (req, res) => {
     });
     res.json({ success: true, data: clinics });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 1b. Onboard New Hospital / Clinic (Queueless Master Admin)
-clinicRouter.post('/', async (req, res) => {
+clinicRouter.post('/', requireFounder, async (req, res) => {
   try {
     const {
       name,
@@ -59,6 +186,11 @@ clinicRouter.post('/', async (req, res) => {
       });
     }
 
+    // Never fall back to a shared default password: use what the founder typed or generate one.
+    const initialAdmin = adminPassword?.trim()?.length >= 8 ? adminPassword.trim() : randomPassword();
+    const initialReception = receptionPassword?.trim()?.length >= 6 ? receptionPassword.trim() : randomPassword();
+    const initialPin = randomPin();
+
     const clinic = await prisma.clinic.create({
       data: {
         tenantId: tenant.id,
@@ -67,8 +199,8 @@ clinicRouter.post('/', async (req, res) => {
         address: address?.trim() || 'Central Health Campus',
         contactPhone: contactPhone?.trim() || null,
         openingHours: openingHours?.trim() || '09:00 - 20:00',
-        adminPassword: adminPassword?.trim() || 'admin123',
-        receptionPassword: receptionPassword?.trim() || 'reception123',
+        adminPassword: toStoredSecret(initialAdmin),
+        receptionPassword: toStoredSecret(initialReception),
         services: {
           create: [
             { name: 'General Consultation', fee: 500, durationMinutes: 15 },
@@ -83,8 +215,8 @@ clinicRouter.post('/', async (req, res) => {
               specialty: initialDoctorSpecialty?.trim() || 'General Medicine',
               roomNumber: initialDoctorRoom?.trim() || 'Cabin 1',
               active: true,
-              pin: '1234',
-              password: 'doctor123',
+              pin: toStoredSecret(initialPin),
+              password: toStoredSecret(initialPin),
             },
           ],
         },
@@ -98,10 +230,12 @@ clinicRouter.post('/', async (req, res) => {
     res.status(201).json({
       success: true,
       message: `Hospital "${clinic.name}" onboarded to Queueless Platform!`,
-      data: clinic,
+      data: sanitizeClinic(clinic),
+      // Shown once so the founder can hand them over; only hashes are stored.
+      initialLogins: { adminLogin: initialAdmin, receptionLogin: initialReception, doctorPin: initialPin },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -130,10 +264,24 @@ clinicRouter.post('/subscribe', async (req, res) => {
       initialDoctorName,
       initialDoctorSpecialty,
       initialDoctorRoom,
+      paymentRef,
+      dodoPaymentId,
+      dodoSubscriptionId,
     } = req.body;
 
     if (!hospitalName || !slug) {
       return res.status(400).json({ success: false, error: 'Hospital Name and URL slug are required' });
+    }
+    if (typeof adminPassword !== 'string' || adminPassword.trim().length < 8) {
+      return res.status(400).json({ success: false, error: 'Admin password must be at least 8 characters.' });
+    }
+    const subReception = typeof receptionPassword === 'string' && receptionPassword.trim().length >= 4 ? receptionPassword.trim() : randomPin();
+    const subPin = typeof doctorPin === 'string' && /^\d{4,8}$/.test(doctorPin.trim()) ? doctorPin.trim() : randomPin();
+
+    // A workspace is only created after the payment provider confirms the checkout.
+    const paid = await verifySaasCheckout(paymentRef, dodoPaymentId, dodoSubscriptionId);
+    if ('error' in paid) {
+      return res.status(402).json({ success: false, error: paid.error });
     }
 
     const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/--+/g, '-');
@@ -196,7 +344,9 @@ clinicRouter.post('/subscribe', async (req, res) => {
       totalAmount: finalTotalAmount,
       couponCode: appliedCouponInfo?.code || null,
       couponDiscount: appliedCouponInfo?.discountAmount || 0,
-      paymentMethod: paymentMethod || 'CASHFREE',
+      paymentMethod: 'DODOPAYMENTS',
+      paymentRef: paid.orderRef,
+      providerPaymentId: paid.providerId,
       paymentStatus: 'TRIAL_AUTOPAY_AUTHORIZED',
       chargedToday: 0,
       isTrial: true,
@@ -207,7 +357,7 @@ clinicRouter.post('/subscribe', async (req, res) => {
       firstDebitAmount: finalTotalAmount,
       autopay: true,
       autopayStatus: 'ACTIVE',
-      autopayMandateProvider: (paymentMethod === 'DODOPAYMENTS' || currency !== 'INR') ? 'DODO_PAYMENTS_RECURRING' : 'CASHFREE_UPI_AUTOPAY',
+      autopayMandateProvider: 'DODO_PAYMENTS_RECURRING',
       tokenValidityPolicy: 'STRICT_CYCLE_EXPIRY',
       tokenValidityDays: cycleDays,
       rolloverAllowed: false, // Strict: Tokens expire on cycle end and do not roll over across plans
@@ -229,8 +379,8 @@ clinicRouter.post('/subscribe', async (req, res) => {
         address: fullAddress,
         contactPhone: phone?.trim() || null,
         openingHours: '09:00 AM - 08:00 PM',
-        adminPassword: adminPassword?.trim() || 'admin123',
-        receptionPassword: receptionPassword?.trim() || 'reception123',
+        adminPassword: toStoredSecret(adminPassword.trim()),
+        receptionPassword: toStoredSecret(subReception),
         settings: JSON.stringify(subscriptionData),
         services: {
           create: [
@@ -246,8 +396,8 @@ clinicRouter.post('/subscribe', async (req, res) => {
               specialty: initialDoctorSpecialty?.trim() || 'General Medicine',
               roomNumber: initialDoctorRoom?.trim() || 'Cabin 1',
               active: true,
-              pin: doctorPin?.trim() || '1234',
-              password: doctorPassword?.trim() || doctorPin?.trim() || 'doctor123',
+              pin: toStoredSecret(subPin),
+              password: toStoredSecret(doctorPassword?.trim() || subPin),
             },
           ],
         },
@@ -258,17 +408,26 @@ clinicRouter.post('/subscribe', async (req, res) => {
       },
     });
 
-    // Record subscription payment in system ledger
+    // Record the verified checkout in the ledger and mark it used so it can't provision twice.
     try {
       await prisma.payment.create({
         data: {
           clinicId: clinic.id,
-          provider: paymentMethod || 'CASHFREE',
-          amount: Number(totalAmount) || 2999,
+          provider: 'DODOPAYMENTS',
+          amount: 0, // 14-day trial: the first debit happens at trial end via the Dodo subscription
           currency: currency || 'INR',
-          status: 'COMPLETED',
-          providerOrderId: `SUB-${Date.now().toString().slice(-6)}`,
-          providerPaymentId: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+          status: 'TRIAL_AUTHORIZED',
+          providerOrderId: paid.orderRef,
+          providerPaymentId: paid.providerId || null,
+        },
+      });
+      await prisma.auditLog.create({
+        data: {
+          tenantId: tenant.id,
+          action: 'SAAS_CHECKOUT_CONSUMED',
+          entityType: 'SaasCheckout',
+          entityId: paid.orderRef,
+          metadata: JSON.stringify({ clinicId: clinic.id, slug: clinic.slug }),
         },
       });
     } catch (payErr) {
@@ -279,15 +438,18 @@ clinicRouter.post('/subscribe', async (req, res) => {
       success: true,
       message: `🎉 Congratulations! ${clinic.name} is now live on Queueless OS.`,
       data: {
-        clinic,
+        clinic: sanitizeClinic(clinic),
+        sessionToken: signSession({ role: 'ADMIN', clinicId: clinic.id }),
         subscription: subscriptionData,
+        // Generated only when the form sent none; shown once, only hashes are stored.
+        initialLogins: { receptionLogin: subReception, doctorPin: subPin },
         invoiceId: `INV-${Date.now().toString().slice(-6)}`,
         adminUrl: `/admin`,
         checkInUrl: `/check-in/${clinic.slug}`,
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -365,23 +527,19 @@ clinicRouter.post('/login', async (req, res) => {
       });
     }
 
-    if (role === 'RECEPTION') {
-      const match = password === clinic.receptionPassword || password === clinic.adminPassword;
-      if (!match) {
-        return res.status(401).json({ success: false, error: 'Invalid reception desk password.' });
-      }
-    } else if (role === 'DOCTOR') {
-      const match = (clinic.doctors || []).find((d: any) => d.pin === password || d.password === password);
-      if (!match && password !== clinic.adminPassword) {
-        return res.status(401).json({ success: false, error: 'Invalid doctor cabin PIN or password.' });
-      }
-    } else {
-      // ADMIN or DEFAULT
-      const match = password === clinic.adminPassword;
-      if (!match) {
-        return res.status(401).json({ success: false, error: 'Invalid hospital director admin password.' });
-      }
+    const loginRole = role === 'DOCTOR' || role === 'RECEPTION' ? role : 'ADMIN';
+    const result = await checkClinicLogin(clinic, loginRole, String(password));
+    if (!result.ok) {
+      const msg =
+        loginRole === 'RECEPTION'
+          ? 'Invalid reception desk password.'
+          : loginRole === 'DOCTOR'
+          ? 'Invalid doctor cabin PIN or password.'
+          : 'Invalid hospital director admin password.';
+      return res.status(401).json({ success: false, error: msg });
     }
+    const matchedDoctorId: string | undefined = result.doctorId;
+    const weakPassword = WEAK_DEFAULTS.has(String(password).trim());
 
     // Record Login Activity in AuditLog for Founder Dashboard
     try {
@@ -420,6 +578,13 @@ clinicRouter.post('/login', async (req, res) => {
         name: clinic.name,
         slug: clinic.slug,
         role: role || 'ADMIN',
+        doctorId: matchedDoctorId,
+        mustChangePassword: weakPassword,
+        sessionToken: signSession({
+          role: (role === 'DOCTOR' || role === 'RECEPTION' ? role : 'ADMIN'),
+          clinicId: clinic.id,
+          ...(role === 'DOCTOR' && matchedDoctorId ? { doctorId: matchedDoctorId } : {}),
+        }),
         clinic: {
           id: clinic.id,
           name: clinic.name,
@@ -431,8 +596,31 @@ clinicRouter.post('/login', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
+});
+
+// 1c3. Founder (platform owner) login — password lives only in the FOUNDER_PASSWORD env var.
+clinicRouter.post('/founder-login', async (req, res) => {
+  const configured = String(process.env.FOUNDER_PASSWORD || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 12);
+  if (configured.length === 0) {
+    return res.status(503).json({
+      success: false,
+      error: 'Founder console is disabled: set FOUNDER_PASSWORD (12+ characters) on the server.',
+    });
+  }
+  const given = Buffer.from(String(req.body?.password || ''), 'utf8');
+  const ok = configured.some((p) => {
+    const want = Buffer.from(p, 'utf8');
+    return want.length === given.length && crypto.timingSafeEqual(want, given);
+  });
+  if (!ok) {
+    return res.status(401).json({ success: false, error: 'Incorrect founder passkey.' });
+  }
+  return res.json({ success: true, sessionToken: signSession({ role: 'FOUNDER' }) });
 });
 
 // 1d. Hospital Sales / Demo Request
@@ -445,7 +633,7 @@ clinicRouter.post('/sales-inquiry', async (req, res) => {
       message: 'Demo inquiry received! Our HealthTech enterprise team will connect within 2 hours.',
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -502,21 +690,25 @@ clinicRouter.get('/public/:slug', async (req, res) => {
 
     res.json({
       success: true,
-      data: {
+      data: sanitizeClinic({
         ...clinic,
         doctors: doctorsWithLiveQueue,
-      },
+      }),
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 3. Update Clinic Profile & Operating Hours (Admin)
-clinicRouter.put('/:clinicId', async (req, res) => {
+clinicRouter.put('/:clinicId', skipReserved, requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { clinicId } = req.params;
     const { name, address, openingHours, contactPhone, logoUrl, followUpDays, settings } = req.body;
+    const existingClinic = await prisma.clinic.findUnique({ where: { id: clinicId }, select: { settings: true } });
+    if (!existingClinic) {
+      return res.status(404).json({ success: false, error: 'Clinic not found' });
+    }
 
     const updated = await prisma.clinic.update({
       where: { id: clinicId },
@@ -527,7 +719,7 @@ clinicRouter.put('/:clinicId', async (req, res) => {
         contactPhone,
         logoUrl: logoUrl !== undefined ? logoUrl : undefined,
         followUpDays: followUpDays !== undefined ? parseInt(followUpDays) : undefined,
-        settings: settings ? (typeof settings === 'string' ? settings : JSON.stringify(settings)) : undefined,
+        settings: settings ? mergeClinicSettings(existingClinic.settings, settings, isFounder(req)) : undefined,
       },
       include: {
         doctors: true,
@@ -535,16 +727,16 @@ clinicRouter.put('/:clinicId', async (req, res) => {
       },
     });
 
-    broadcastQueueUpdate(clinicId, 'clinic_profile_updated', updated);
+    broadcastQueueUpdate(clinicId, 'clinic_profile_updated', { clinicId });
 
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: sanitizeClinic(updated) });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 4. Doctor Management (Add Doctor)
-clinicRouter.post('/:clinicId/doctors', async (req, res) => {
+clinicRouter.post('/:clinicId/doctors', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { clinicId } = req.params;
     const {
@@ -559,6 +751,12 @@ clinicRouter.post('/:clinicId/doctors', async (req, res) => {
     if (!displayName || !specialty) {
       return res.status(400).json({ success: false, error: 'Doctor name and specialty are required' });
     }
+    const chosenPin = pin ? String(pin).trim() : '';
+    if (chosenPin && !/^\d{4,8}$/.test(chosenPin)) {
+      return res.status(400).json({ success: false, error: 'Doctor PIN must be 4 to 8 digits.' });
+    }
+    const pinGenerated = !chosenPin;
+    const newDoctorPin = chosenPin || randomPin();
 
     const doctor = await prisma.doctor.create({
       data: {
@@ -567,21 +765,26 @@ clinicRouter.post('/:clinicId/doctors', async (req, res) => {
         specialty,
         roomNumber: roomNumber || 'OPD Cabin',
         active: active !== undefined ? active : true,
-        pin: pin ? String(pin).trim() : '1234',
-        password: password ? String(password).trim() : (pin ? String(pin).trim() : 'doctor123'),
+        pin: toStoredSecret(newDoctorPin),
+        password: toStoredSecret(password ? String(password).trim() : newDoctorPin),
       },
     });
 
     broadcastQueueUpdate(clinicId, 'clinic_profile_updated');
 
-    res.json({ success: true, data: doctor });
+    res.json({
+      success: true,
+      data: sanitizeDoctor(doctor),
+      // Only when the admin did not choose a PIN: show the generated one once.
+      ...(pinGenerated ? { generatedPin: newDoctorPin } : {}),
+    });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 5. Update Doctor (Cabin, Specialty, Active status, PIN/Password)
-clinicRouter.put('/:clinicId/doctors/:doctorId', async (req, res) => {
+clinicRouter.put('/:clinicId/doctors/:doctorId', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { doctorId, clinicId } = req.params;
     const { displayName, specialty, roomNumber, active, pin, password } = req.body;
@@ -592,12 +795,19 @@ clinicRouter.put('/:clinicId/doctors/:doctorId', async (req, res) => {
     if (roomNumber !== undefined) updatePayload.roomNumber = roomNumber;
     if (active !== undefined) updatePayload.active = active;
     if (pin !== undefined && pin !== null && String(pin).trim()) {
-      updatePayload.pin = String(pin).trim();
+      if (!/^\d{4,8}$/.test(String(pin).trim())) {
+        return res.status(400).json({ success: false, error: 'Doctor PIN must be 4 to 8 digits.' });
+      }
+      updatePayload.pin = toStoredSecret(String(pin));
     }
     if (password !== undefined && password !== null && String(password).trim()) {
-      updatePayload.password = String(password).trim();
+      updatePayload.password = toStoredSecret(String(password));
     }
 
+    const owned = await prisma.doctor.findFirst({ where: { id: doctorId, clinicId }, select: { id: true } });
+    if (!owned) {
+      return res.status(404).json({ success: false, error: 'Doctor not found in this hospital.' });
+    }
     const updated = await prisma.doctor.update({
       where: { id: doctorId },
       data: updatePayload,
@@ -605,14 +815,14 @@ clinicRouter.put('/:clinicId/doctors/:doctorId', async (req, res) => {
 
     broadcastQueueUpdate(clinicId, 'clinic_profile_updated');
 
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: sanitizeDoctor(updated) });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 5b. Doctor Direct Change Password / PIN
-clinicRouter.patch('/:clinicId/doctors/:doctorId/password', async (req, res) => {
+clinicRouter.patch('/:clinicId/doctors/:doctorId/password', requireStaff(['ADMIN', 'DOCTOR'], 'clinicId'), async (req, res) => {
   try {
     const { doctorId, clinicId } = req.params;
     const { currentPassword, newPassword, newPin } = req.body;
@@ -626,17 +836,29 @@ clinicRouter.patch('/:clinicId/doctors/:doctorId/password', async (req, res) => 
       include: { clinic: true },
     });
 
-    if (!doctor) {
+    if (!doctor || doctor.clinicId !== clinicId) {
       return res.status(404).json({ success: false, error: 'Doctor not found.' });
+    }
+
+    // Doctors may only change their own credentials, and must prove the current one.
+    const actingAdmin = findStaff(req, clinicId, ['ADMIN']);
+    if (!actingAdmin) {
+      const self = findStaff(req, clinicId, ['DOCTOR']);
+      if (!self || (self.doctorId && self.doctorId !== doctorId)) {
+        return denyAuth(res, 403);
+      }
+      if (!currentPassword) {
+        return res.status(400).json({ success: false, error: 'Current password is required.' });
+      }
     }
 
     // Verify current password if provided
     if (currentPassword) {
       const cleanCurrent = String(currentPassword).trim();
       const isValid =
-        cleanCurrent === doctor.password ||
-        cleanCurrent === doctor.pin ||
-        cleanCurrent === doctor.clinic.adminPassword;
+        secretOk(cleanCurrent, doctor.password) ||
+        secretOk(cleanCurrent, doctor.pin) ||
+        secretOk(cleanCurrent, doctor.clinic.adminPassword);
       if (!isValid) {
         return res.status(401).json({ success: false, error: 'Current password is incorrect.' });
       }
@@ -644,10 +866,16 @@ clinicRouter.patch('/:clinicId/doctors/:doctorId/password', async (req, res) => 
 
     const updateData: any = {};
     if (newPassword) {
-      updateData.password = String(newPassword).trim();
+      if (String(newPassword).trim().length < 4) {
+        return res.status(400).json({ success: false, error: 'New password is too short.' });
+      }
+      updateData.password = toStoredSecret(String(newPassword));
     }
     if (newPin) {
-      updateData.pin = String(newPin).trim();
+      if (!/^\d{4,8}$/.test(String(newPin).trim())) {
+        return res.status(400).json({ success: false, error: 'PIN must be 4 to 8 digits.' });
+      }
+      updateData.pin = toStoredSecret(String(newPin));
     }
 
     const updated = await prisma.doctor.update({
@@ -666,29 +894,31 @@ clinicRouter.patch('/:clinicId/doctors/:doctorId/password', async (req, res) => 
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 6. Delete / Deactivate Doctor
-clinicRouter.delete('/:clinicId/doctors/:doctorId', async (req, res) => {
+clinicRouter.delete('/:clinicId/doctors/:doctorId', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { doctorId, clinicId } = req.params;
-
-    await prisma.doctor.delete({
-      where: { id: doctorId },
+    const del = await prisma.doctor.deleteMany({
+      where: { id: doctorId, clinicId },
     });
+    if (del.count === 0) {
+      return res.status(404).json({ success: false, error: 'Doctor not found in this hospital.' });
+    }
 
     broadcastQueueUpdate(clinicId, 'clinic_profile_updated');
 
     res.json({ success: true, message: 'Doctor removed' });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 7. Service Management (Add Service & Fee)
-clinicRouter.post('/:clinicId/services', async (req, res) => {
+clinicRouter.post('/:clinicId/services', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { clinicId } = req.params;
     const { name, fee, durationMinutes } = req.body;
@@ -711,15 +941,19 @@ clinicRouter.post('/:clinicId/services', async (req, res) => {
 
     res.json({ success: true, data: service });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 8. Update Service & Fee
-clinicRouter.put('/:clinicId/services/:serviceId', async (req, res) => {
+clinicRouter.put('/:clinicId/services/:serviceId', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { serviceId, clinicId } = req.params;
     const { name, fee, durationMinutes, active } = req.body;
+    const ownedService = await prisma.service.findFirst({ where: { id: serviceId, clinicId }, select: { id: true } });
+    if (!ownedService) {
+      return res.status(404).json({ success: false, error: 'Service not found in this hospital.' });
+    }
 
     const updated = await prisma.service.update({
       where: { id: serviceId },
@@ -735,24 +969,26 @@ clinicRouter.put('/:clinicId/services/:serviceId', async (req, res) => {
 
     res.json({ success: true, data: updated });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 9. Delete Service
-clinicRouter.delete('/:clinicId/services/:serviceId', async (req, res) => {
+clinicRouter.delete('/:clinicId/services/:serviceId', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { serviceId, clinicId } = req.params;
-
-    await prisma.service.delete({
-      where: { id: serviceId },
+    const delSvc = await prisma.service.deleteMany({
+      where: { id: serviceId, clinicId },
     });
+    if (delSvc.count === 0) {
+      return res.status(404).json({ success: false, error: 'Service not found in this hospital.' });
+    }
 
     broadcastQueueUpdate(clinicId, 'clinic_profile_updated');
 
     res.json({ success: true, message: 'Service removed' });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -761,8 +997,11 @@ clinicRouter.post('/auth/verify', async (req, res) => {
   try {
     const { role, password, clinicId, doctorId } = req.body;
 
+    if (!clinicId || typeof clinicId !== 'string') {
+      return res.status(400).json({ success: false, error: 'Hospital ID is required.' });
+    }
     const defaultClinic = await prisma.clinic.findFirst({
-      where: clinicId ? { id: clinicId } : undefined,
+      where: { id: clinicId },
       include: { doctors: true },
     });
 
@@ -770,10 +1009,11 @@ clinicRouter.post('/auth/verify', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Clinic not found' });
     }
 
-    const cleanInput = (password || '').trim();
+    const cleanInput = String(password || '').trim();
+    const weakPassword = WEAK_DEFAULTS.has(cleanInput);
 
     if (role === 'ADMIN') {
-      const valid = cleanInput === defaultClinic.adminPassword;
+      const valid = (await checkClinicLogin(defaultClinic, 'ADMIN', cleanInput)).ok;
       if (!valid) {
         return res.status(401).json({ success: false, error: 'Incorrect Hospital Admin Password.' });
       }
@@ -783,13 +1023,13 @@ clinicRouter.post('/auth/verify', async (req, res) => {
         clinicId: defaultClinic.id,
         clinicName: defaultClinic.name,
         name: 'Hospital Business Admin',
+        mustChangePassword: weakPassword,
+        sessionToken: signSession({ role: 'ADMIN', clinicId: defaultClinic.id }),
       });
     }
 
     if (role === 'RECEPTION') {
-      const valid =
-        cleanInput === defaultClinic.receptionPassword ||
-        cleanInput === defaultClinic.adminPassword;
+      const valid = (await checkClinicLogin(defaultClinic, 'RECEPTION', cleanInput)).ok;
       if (!valid) {
         return res.status(401).json({ success: false, error: 'Incorrect Reception Desk Password.' });
       }
@@ -799,6 +1039,7 @@ clinicRouter.post('/auth/verify', async (req, res) => {
         clinicId: defaultClinic.id,
         clinicName: defaultClinic.name,
         name: 'Reception Desk Officer',
+        sessionToken: signSession({ role: 'RECEPTION', clinicId: defaultClinic.id }),
       });
     }
 
@@ -807,13 +1048,10 @@ clinicRouter.post('/auth/verify', async (req, res) => {
         return res.status(400).json({ success: false, error: 'Doctor ID is required.' });
       }
       const doc = await prisma.doctor.findUnique({ where: { id: doctorId } });
-      if (!doc) {
+      if (!doc || doc.clinicId !== defaultClinic.id) {
         return res.status(404).json({ success: false, error: 'Doctor not found.' });
       }
-      const valid =
-        cleanInput === doc.password ||
-        cleanInput === doc.pin ||
-        cleanInput === defaultClinic.adminPassword;
+      const valid = (await checkClinicLogin(defaultClinic, 'DOCTOR', cleanInput, doc.id)).ok;
       if (!valid) {
         return res.status(401).json({ success: false, error: 'Incorrect Doctor PIN or Password.' });
       }
@@ -825,17 +1063,18 @@ clinicRouter.post('/auth/verify', async (req, res) => {
         name: doc.displayName,
         roomNumber: doc.roomNumber,
         specialty: doc.specialty,
+        sessionToken: signSession({ role: 'DOCTOR', clinicId: defaultClinic.id, doctorId: doc.id }),
       });
     }
 
     return res.status(400).json({ success: false, error: 'Invalid role requested.' });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 11. Get Current Passwords / Security Settings (Admin Panel)
-clinicRouter.get('/:clinicId/security', async (req, res) => {
+clinicRouter.get('/:clinicId/security', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { clinicId } = req.params;
     const clinic = await prisma.clinic.findUnique({
@@ -859,31 +1098,46 @@ clinicRouter.get('/:clinicId/security', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Clinic not found' });
     }
 
+    // Passwords are stored as hashes and are never sent back: the panel only sets new ones.
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       success: true,
       data: {
-        adminPassword: clinic.adminPassword || 'admin123',
-        receptionPassword: clinic.receptionPassword || 'reception123',
+        adminPassword: '',
+        receptionPassword: '',
+        adminPasswordSet: !!clinic.adminPassword,
+        receptionPasswordSet: !!clinic.receptionPassword,
         doctors: clinic.doctors.map((d) => ({
           id: d.id,
           name: d.displayName,
           specialty: d.specialty,
           roomNumber: d.roomNumber,
-          password: d.password || 'doctor123',
-          pin: d.pin || '1234',
+          password: '',
+          pin: '',
+          pinSet: !!d.pin,
         })),
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 12. Update Passwords from Business Admin Panel
-clinicRouter.put('/:clinicId/security', async (req, res) => {
+clinicRouter.put('/:clinicId/security', requireStaff(['ADMIN'], 'clinicId'), async (req, res) => {
   try {
     const { clinicId } = req.params;
     const { adminPassword, receptionPassword, doctorPasswords } = req.body;
+
+    // Validate everything first so a bad doctor PIN can't leave a half-applied change.
+    if (Array.isArray(doctorPasswords)) {
+      for (const item of doctorPasswords) {
+        const pinVal = item && typeof item.pin === 'string' ? item.pin.trim() : '';
+        if (pinVal && !/^\d{4,8}$/.test(pinVal)) {
+          return res.status(400).json({ success: false, error: 'Doctor PINs must be 4 to 8 digits.' });
+        }
+      }
+    }
 
     const updateData: any = {};
     if (adminPassword && adminPassword.trim()) {
@@ -893,7 +1147,7 @@ clinicRouter.put('/:clinicId/security', async (req, res) => {
           error: 'Hospital Master Admin Password must be at least 8 characters long for clinical safety.',
         });
       }
-      updateData.adminPassword = adminPassword.trim();
+      updateData.adminPassword = toStoredSecret(adminPassword);
     }
     if (receptionPassword && receptionPassword.trim()) {
       if (receptionPassword.trim().length < 6) {
@@ -902,7 +1156,7 @@ clinicRouter.put('/:clinicId/security', async (req, res) => {
           error: 'Reception Desk Password must be at least 6 characters long.',
         });
       }
-      updateData.receptionPassword = receptionPassword.trim();
+      updateData.receptionPassword = toStoredSecret(receptionPassword);
     }
 
     if (Object.keys(updateData).length > 0) {
@@ -915,15 +1169,20 @@ clinicRouter.put('/:clinicId/security', async (req, res) => {
     // Update doctor passwords / PINs
     if (Array.isArray(doctorPasswords)) {
       for (const item of doctorPasswords) {
-        if (item.doctorId) {
-          await prisma.doctor.update({
-            where: { id: item.doctorId },
-            data: {
-              ...(item.password ? { password: item.password.trim() } : {}),
-              ...(item.pin ? { pin: item.pin.trim() } : {}),
-            },
-          });
+        if (!item || typeof item.doctorId !== 'string') continue;
+        const newPw = typeof item.password === 'string' ? item.password.trim() : '';
+        const newPin = typeof item.pin === 'string' ? item.pin.trim() : '';
+        if (newPin && !/^\d{4,8}$/.test(newPin)) {
+          return res.status(400).json({ success: false, error: 'Doctor PINs must be 4 to 8 digits.' });
         }
+        if (!newPw && !newPin) continue;
+        await prisma.doctor.updateMany({
+          where: { id: item.doctorId, clinicId },
+          data: {
+            ...(newPw ? { password: toStoredSecret(newPw) } : {}),
+            ...(newPin ? { pin: toStoredSecret(newPin) } : {}),
+          },
+        });
       }
     }
 
@@ -932,12 +1191,12 @@ clinicRouter.put('/:clinicId/security', async (req, res) => {
       message: 'Staff passwords and PINs successfully updated by Business Admin!',
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 7. Founder Subscription Plan & Premium Access Management
-clinicRouter.patch('/:id/plan', async (req, res) => {
+clinicRouter.patch('/:id/plan', requireFounder, async (req, res) => {
   try {
     const { id } = req.params;
     const { plan, planStatus, monthlyFee, commissionPercent, features, planExpiresAt } = req.body;
@@ -992,92 +1251,82 @@ clinicRouter.patch('/:id/plan', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 1c. Clinic / Hospital Google Sign-In Integration
 clinicRouter.post('/google-login', async (req, res) => {
   try {
-    const { email, name, role } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, error: 'Google email is required' });
+    const { idToken, role } = req.body;
+    // Only trust the email inside a Google-signed Firebase ID token, never one sent by the browser.
+    const verified = await verifyFirebaseIdToken(idToken);
+    if (!verified) {
+      return res.status(401).json({ success: false, error: 'Google sign-in could not be verified. Please try again or use your staff password.' });
     }
-    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanEmail = verified.email;
 
-    // 1. Search in User accounts
     let clinic: any = null;
+    let grantedRole: 'ADMIN' | 'RECEPTION' | 'DOCTOR' | null = null;
+    let grantedDoctorId: string | undefined;
+
+    // 1. Explicit user accounts with clinic roles
     const user = await prisma.user.findFirst({
       where: { email: { equals: cleanEmail, mode: 'insensitive' } },
-      include: {
-        roles: {
-          include: {
-            clinic: { include: { doctors: true } },
-          },
-        },
-        tenant: {
-          include: {
-            clinics: { include: { doctors: true } },
-          },
-        },
-      },
+      include: { roles: { include: { clinic: { include: { doctors: true } } } }, doctor: true },
     });
-
-    if (user?.roles?.[0]?.clinic) {
-      clinic = user.roles[0].clinic;
-    } else if (user?.tenant?.clinics?.[0]) {
-      clinic = user.tenant.clinics[0];
+    if (user?.roles?.length) {
+      const wanted = user.roles.find((r) => r.role === role) || user.roles[0];
+      clinic = wanted.clinic;
+      const r = String(wanted.role).toUpperCase();
+      grantedRole = r === 'DOCTOR' ? 'DOCTOR' : r === 'RECEPTION' || r === 'RECEPTIONIST' ? 'RECEPTION' : 'ADMIN';
+      if (grantedRole === 'DOCTOR') grantedDoctorId = user.doctor?.id;
     }
 
-    // 2. Search in clinic settings for email
+    // 2. Hospital registered with this exact admin email
     if (!clinic) {
-      const matchedClinics = await prisma.clinic.findMany({
-        where: {
-          settings: {
-            contains: cleanEmail,
-          },
-        },
+      const candidates = await prisma.clinic.findMany({
+        where: { settings: { contains: cleanEmail } },
         include: { doctors: true },
       });
-      if (matchedClinics.length > 0) {
-        clinic = matchedClinics[0];
-      }
+      clinic =
+        candidates.find((c) => {
+          try {
+            return String(JSON.parse(c.settings || '{}').adminEmail || '').toLowerCase() === cleanEmail;
+          } catch {
+            return false;
+          }
+        }) || null;
+      if (clinic) grantedRole = 'ADMIN';
     }
 
-    // 3. Search in doctors table via connected user
+    // 3. Doctor linked to this Google account
     if (!clinic) {
       const matchedDoctor = await prisma.doctor.findFirst({
-        where: {
-          user: { email: { equals: cleanEmail, mode: 'insensitive' } },
-        },
+        where: { user: { email: { equals: cleanEmail, mode: 'insensitive' } } },
         include: { clinic: { include: { doctors: true } } },
       });
       if (matchedDoctor?.clinic) {
         clinic = matchedDoctor.clinic;
+        grantedRole = 'DOCTOR';
+        grantedDoctorId = matchedDoctor.id;
       }
     }
 
-    // 4. Fallback to active clinic so user can immediately experience the OS
-    if (!clinic) {
-      const fallbackClinic = await prisma.clinic.findFirst({
-        include: { doctors: true },
+    if (!clinic || !grantedRole) {
+      return res.status(404).json({
+        success: false,
+        error: `No hospital account is linked to ${cleanEmail}. Sign in with your hospital ID and password, or register your clinic first.`,
       });
-      if (fallbackClinic) {
-        clinic = fallbackClinic;
-      } else {
-        return res.status(404).json({
-          success: false,
-          error: `No hospital account found associated with ${email}. Please register your clinic first.`,
-        });
-      }
     }
 
-    const assignedRole = role || 'ADMIN';
     const redirectUrl =
-      assignedRole === 'DOCTOR' && clinic.doctors?.length > 0
-        ? `/doctor/${clinic.slug}/${clinic.doctors[0].id}`
-        : assignedRole === 'RECEPTION'
+      grantedRole === 'DOCTOR'
+        ? `/doctor/${clinic.slug}${grantedDoctorId ? `/${grantedDoctorId}` : ''}`
+        : role === 'RECEPTION' || grantedRole === 'RECEPTION'
         ? `/reception/${clinic.slug}`
+        : role === 'DOCTOR'
+        ? `/doctor/${clinic.slug}`
         : `/admin/${clinic.slug}`;
 
     res.json({
@@ -1087,7 +1336,9 @@ clinicRouter.post('/google-login', async (req, res) => {
         clinicId: clinic.id,
         name: clinic.name,
         slug: clinic.slug,
-        role: assignedRole,
+        role: grantedRole,
+        doctorId: grantedDoctorId,
+        sessionToken: signSession({ role: grantedRole, clinicId: clinic.id, ...(grantedDoctorId ? { doctorId: grantedDoctorId } : {}) }),
         redirectUrl,
         clinic: {
           id: clinic.id,
@@ -1098,7 +1349,7 @@ clinicRouter.post('/google-login', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1148,16 +1399,16 @@ async function savePlatformCoupons(coupons: any[]) {
   }
 }
 
-clinicRouter.get('/coupons', async (_req, res) => {
+clinicRouter.get('/coupons', requireFounder, async (_req, res) => {
   try {
     const coupons = await getPlatformCoupons();
     res.json({ success: true, data: coupons });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
-clinicRouter.post('/coupons', async (req, res) => {
+clinicRouter.post('/coupons', requireFounder, async (req, res) => {
   try {
     const { code, discountType, discountValue, maxUses, expiresAt } = req.body;
     const cleanCode = (code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
@@ -1192,11 +1443,11 @@ clinicRouter.post('/coupons', async (req, res) => {
     await savePlatformCoupons(coupons);
     res.status(201).json({ success: true, data: newCoupon });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
-clinicRouter.patch('/coupons/:code', async (req, res) => {
+clinicRouter.patch('/coupons/:code', requireFounder, async (req, res) => {
   try {
     const cleanCode = req.params.code.trim().toUpperCase();
     const coupons = await getPlatformCoupons();
@@ -1210,11 +1461,11 @@ clinicRouter.patch('/coupons/:code', async (req, res) => {
     await savePlatformCoupons(coupons);
     res.json({ success: true, data: coupons[idx] });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
-clinicRouter.delete('/coupons/:code', async (req, res) => {
+clinicRouter.delete('/coupons/:code', requireFounder, async (req, res) => {
   try {
     const cleanCode = req.params.code.trim().toUpperCase();
     const coupons = await getPlatformCoupons();
@@ -1222,7 +1473,7 @@ clinicRouter.delete('/coupons/:code', async (req, res) => {
     await savePlatformCoupons(filtered);
     res.json({ success: true });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1265,7 +1516,7 @@ clinicRouter.post('/coupons/validate', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1296,11 +1547,11 @@ clinicRouter.get('/offer-bar', async (_req, res) => {
     const config = record?.metadata ? { ...DEFAULT_OFFER_BAR, ...JSON.parse(record.metadata) } : DEFAULT_OFFER_BAR;
     res.json({ success: true, data: config });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
-clinicRouter.put('/offer-bar', async (req, res) => {
+clinicRouter.put('/offer-bar', requireFounder, async (req, res) => {
   try {
     let tenant = await prisma.tenant.findFirst();
     if (!tenant) {
@@ -1335,7 +1586,7 @@ clinicRouter.put('/offer-bar', async (req, res) => {
     }
     res.json({ success: true, data: nextConfig });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -1360,11 +1611,11 @@ clinicRouter.get('/site-links', async (_req, res) => {
     const links = record?.metadata ? { ...DEFAULT_SITE_LINKS, ...JSON.parse(record.metadata) } : DEFAULT_SITE_LINKS;
     res.json({ success: true, data: links });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
-clinicRouter.put('/site-links', async (req, res) => {
+clinicRouter.put('/site-links', requireFounder, async (req, res) => {
   try {
     let tenant = await prisma.tenant.findFirst();
     if (!tenant) {
@@ -1394,6 +1645,6 @@ clinicRouter.put('/site-links', async (req, res) => {
     }
     res.json({ success: true, data: nextLinks });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[clinic.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });

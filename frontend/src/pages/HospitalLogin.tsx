@@ -17,6 +17,7 @@ import { CommercialNavbar } from '../components/CommercialNavbar';
 import { CommercialFooter } from '../components/CommercialFooter';
 import { SeoHead } from '../components/SeoHead';
 
+import { setAuthSession } from '../utils/auth';
 import { API_BASE_URL } from '../config/api';
 import { signInWithGoogle } from '../config/firebase';
 
@@ -40,8 +41,7 @@ export const HospitalLogin: React.FC = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: authResult.email,
-          name: authResult.displayName,
+          idToken: authResult.idToken,
           role,
         }),
       });
@@ -70,6 +70,15 @@ export const HospitalLogin: React.FC = () => {
           })
         );
 
+        if (data.data.sessionToken) {
+          const r = (data.data.role || role) as 'ADMIN' | 'RECEPTION' | 'DOCTOR';
+          setAuthSession(r, {
+            clinicId: data.data.clinicId || data.data.clinic?.id,
+            doctorId: data.data.doctorId,
+            name: hospitalName,
+            token: data.data.sessionToken,
+          });
+        }
         navigate(targetUrl);
       } else {
         setError(data.error || 'Could not verify hospital account for this Google email.');
@@ -128,57 +137,20 @@ export const HospitalLogin: React.FC = () => {
           })
         );
 
+        if (data.data.sessionToken) {
+          const r = (data.data.role || role) as 'ADMIN' | 'RECEPTION' | 'DOCTOR';
+          setAuthSession(r, {
+            clinicId: data.data.clinicId || data.data.clinic?.id,
+            doctorId: data.data.doctorId,
+            name: hospitalName,
+            token: data.data.sessionToken,
+          });
+        }
         navigate(targetUrl);
       } else {
-        // Local registered hospitals fallback
-        try {
-          const stored = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-          const cleanId = identifier.trim().toLowerCase();
-          const matchedSlug = Object.keys(stored).find(
-            (k) => k.toLowerCase() === cleanId || stored[k]?.adminEmail?.toLowerCase() === cleanId || stored[k]?.slug?.toLowerCase() === cleanId
-          );
-          if (matchedSlug && stored[matchedSlug]) {
-            const h = stored[matchedSlug];
-            setSuccessMsg(`✓ Welcome back! Opening ${h.name} dashboard...`);
-            localStorage.setItem(
-              'queueless_auth',
-              JSON.stringify({
-                clinic: h,
-                role,
-                timestamp: Date.now(),
-              })
-            );
-            const targetUrl = role === 'RECEPTION' ? `/${h.slug}/reception` : role === 'DOCTOR' ? `/${h.slug}/doctor` : `/${h.slug}/admin`;
-            navigate(targetUrl);
-            return;
-          }
-        } catch (e) {}
-
         setError(data.error || 'Invalid credentials or inactive subscription.');
       }
     } catch (err) {
-      try {
-        const stored = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-        const cleanId = identifier.trim().toLowerCase();
-        const matchedSlug = Object.keys(stored).find(
-          (k) => k.toLowerCase() === cleanId || stored[k]?.adminEmail?.toLowerCase() === cleanId || stored[k]?.slug?.toLowerCase() === cleanId
-        );
-        if (matchedSlug && stored[matchedSlug]) {
-          const h = stored[matchedSlug];
-          setSuccessMsg(`✓ Welcome back! Opening ${h.name} dashboard...`);
-          localStorage.setItem(
-            'queueless_auth',
-            JSON.stringify({
-              clinic: h,
-              role,
-              timestamp: Date.now(),
-            })
-          );
-          const targetUrl = role === 'RECEPTION' ? `/${h.slug}/reception` : role === 'DOCTOR' ? `/${h.slug}/doctor` : `/${h.slug}/admin`;
-          navigate(targetUrl);
-          return;
-        }
-      } catch (e) {}
       setError('Could not connect to hospital authentication server. Please check your network.');
     } finally {
       setLoading(false);

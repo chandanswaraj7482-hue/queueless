@@ -90,9 +90,18 @@ export const ClinicalIntercomChatbot: React.FC<ClinicalIntercomProps> = ({
   // Connect to Socket.io room
   useEffect(() => {
     socket.emit('join_clinic', clinicId);
+    // Patients prove their visit with the secret publicToken so desk replies reach only them.
+    const joinPatient = () => {
+      if (currentRole === 'PATIENT' && patientInfo?.publicToken) {
+        socket.emit('join_patient_channel', { clinicId, publicToken: patientInfo.publicToken });
+      }
+    };
+    joinPatient();
+    socket.on('connect', joinPatient);
 
-    const onSocketMessage = (msg: IntercomMessage) => {
-      if (msg && msg.clinicSlug === clinicSlug) {
+    const onSocketMessage = (msg: IntercomMessage & { clinicId?: string }) => {
+      // Pages pass either the clinic slug or its id as clinicSlug, so match on either.
+      if (msg && (msg.clinicId === clinicId || msg.clinicSlug === clinicSlug)) {
         handleIncomingMessage(msg, true);
       }
     };
@@ -101,8 +110,9 @@ export const ClinicalIntercomChatbot: React.FC<ClinicalIntercomProps> = ({
 
     return () => {
       socket.off('intercom_message', onSocketMessage);
+      socket.off('connect', joinPatient);
     };
-  }, [clinicId, clinicSlug]);
+  }, [clinicId, clinicSlug, currentRole, patientInfo?.publicToken]);
 
   const handleIncomingMessage = (newMsg: IntercomMessage, fromSocket = false) => {
     setMessages((prev) => {
@@ -196,6 +206,7 @@ export const ClinicalIntercomChatbot: React.FC<ClinicalIntercomProps> = ({
     socket.emit('send_intercom_message', {
       ...newMsg,
       clinicId,
+      publicToken: currentRole === 'PATIENT' ? patientInfo?.publicToken : undefined,
     });
 
     // Send through local BroadcastChannel

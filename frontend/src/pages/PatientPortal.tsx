@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
+import { setPatientToken, clearPatientToken } from '../utils/auth';
 import { API_BASE_URL } from '../config/api';
 import { signInWithGoogle, completeGoogleRedirectSignIn } from '../config/firebase';
 import { SeoHead } from '../components/SeoHead';
@@ -107,6 +108,7 @@ export const PatientPortal: React.FC = () => {
   const [trackToken, setTrackToken] = useState('');
   const [trackContact, setTrackContact] = useState('');
   const [signupName, setSignupName] = useState('');
+  const [signupToken, setSignupToken] = useState('');
   const [signupMobile, setSignupMobile] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
@@ -148,15 +150,13 @@ export const PatientPortal: React.FC = () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            email: authResult.email,
-            name: authResult.displayName,
+            idToken: authResult.idToken,
             photoURL: authResult.photoURL,
-            uid: authResult.uid,
           }),
         });
         const data = await res.json().catch(() => null);
         if (data?.success && data?.data) {
-          setPortalData(data.data);
+          { if (data?.sessionToken) setPatientToken(data.sessionToken); setPortalData(data.data); }
         }
       } finally {
         setGoogleLoading(false);
@@ -179,10 +179,8 @@ export const PatientPortal: React.FC = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: authResult.email,
-          name: authResult.displayName,
+          idToken: authResult.idToken,
           photoURL: authResult.photoURL,
-          uid: authResult.uid,
         }),
       });
 
@@ -191,7 +189,7 @@ export const PatientPortal: React.FC = () => {
         error: 'Backend service is starting up. Please try again in 5 seconds.',
       }));
       if (data.success && data.data) {
-        setPortalData(data.data);
+        { if (data?.sessionToken) setPatientToken(data.sessionToken); setPortalData(data.data); }
       } else {
         setError(data.error || 'Google login failed. Please try again.');
       }
@@ -267,7 +265,7 @@ export const PatientPortal: React.FC = () => {
 
       if (data.success) {
         if (data.data) {
-          setPortalData(data.data);
+          { if (data?.sessionToken) setPatientToken(data.sessionToken); setPortalData(data.data); }
         } else if (data.publicToken) {
           navigate(`/token/${data.publicToken}`);
         }
@@ -311,7 +309,7 @@ export const PatientPortal: React.FC = () => {
         error: 'Backend service is starting up. Please try again in 5 seconds.',
       }));
       if (data.success && data.data) {
-        setPortalData(data.data);
+        { if (data?.sessionToken) setPatientToken(data.sessionToken); setPortalData(data.data); }
         setLoginFailedCount(0);
       } else {
         const nextFailed = loginFailedCount + 1;
@@ -363,6 +361,7 @@ export const PatientPortal: React.FC = () => {
           mobile: cleanId,
           password: signupPassword.trim(),
           name: signupName.trim() || 'Patient',
+          token: signupToken.trim() || undefined,
         }),
       });
       const data = await res.json().catch(() => ({
@@ -374,7 +373,7 @@ export const PatientPortal: React.FC = () => {
         setMobile(cleanId);
         setPassword(signupPassword.trim());
         if (data.data) {
-          setPortalData(data.data);
+          { if (data?.sessionToken) setPatientToken(data.sessionToken); setPortalData(data.data); }
         } else {
           // Instant direct fetch without lag
           const logRes = await fetch(`${API_BASE_URL}/api/v1/patient/login`, {
@@ -384,7 +383,7 @@ export const PatientPortal: React.FC = () => {
           });
           const logData = await logRes.json();
           if (logData.success && logData.data) {
-            setPortalData(logData.data);
+            { if (logData?.sessionToken) setPatientToken(logData.sessionToken); setPortalData(logData.data); }
           }
         }
       } else {
@@ -405,6 +404,7 @@ export const PatientPortal: React.FC = () => {
     setTrackToken('');
     setTrackContact('');
     localStorage.removeItem('queueless_patient_session');
+    clearPatientToken();
   };
 
   return (
@@ -543,7 +543,7 @@ export const PatientPortal: React.FC = () => {
                       onClick={() => setShowPassword(!showPassword)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
                       title={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      className="absolute right-2 top-1.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -650,6 +650,19 @@ export const PatientPortal: React.FC = () => {
                 </div>
 
                 <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">OPD Token No. from your slip (if you have visited before)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. A-101"
+                    value={signupToken}
+                    onChange={(e) => setSignupToken(e.target.value)}
+                    autoComplete="off"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-indigo-500 focus:outline-none placeholder:text-slate-600 dark:placeholder:text-slate-300"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Needed only if this number already has visits — it proves the records are yours.</p>
+                </div>
+
+                <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Mobile Number or Email (ID) *</label>
                   <PhoneCountryInput
                     value={signupMobile}
@@ -681,7 +694,7 @@ export const PatientPortal: React.FC = () => {
                       onClick={() => setShowSignupPassword(!showSignupPassword)}
                       aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
                       title={showSignupPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      className="absolute right-2 top-1.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                     >
                       {showSignupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>

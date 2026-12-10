@@ -1,5 +1,27 @@
 import { Router } from 'express';
 import { prisma } from '../prisma';
+import { signSession, normalizeMobile, findPatient, findStaff, ALL_STAFF, denyAuth, hashSecret, verifySecret, isHashedSecret } from '../auth';
+import { verifyFirebaseIdToken } from '../firebaseAuth';
+
+const nameNorm = (v: unknown) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+/** Exact full-name match, or exact first-name match. */
+const namesMatch = (input: unknown, actual: unknown) => {
+  const a = nameNorm(actual);
+  const i = nameNorm(input);
+  return i.length >= 2 && (a === i || a.split(' ')[0] === i);
+};
+/** Patients whose stored mobile normalizes to exactly this 10-digit number. */
+async function patientsByExactMobile(mobile10: string) {
+  if (mobile10.length < 10) return [];
+  const candidates = await prisma.patient.findMany({ where: { mobile: { contains: mobile10.slice(-4) } }, take: 500 });
+  return candidates.filter((p) => normalizeMobile(p.mobile) === mobile10);
+}
+const secretOf = (p: { emergencyContact?: string | null } | null | undefined): string | null =>
+  p?.emergencyContact && /^(PWD|PIN):/.test(p.emergencyContact) ? p.emergencyContact.replace(/^PWD:|^PIN:/, '').trim() : null;
+const patientSessionFor = (mobile: string | null | undefined) => {
+  const m = normalizeMobile(mobile);
+  return m.length === 10 ? signSession({ role: 'PATIENT', mobile: m }) : undefined;
+};
 
 export const patientRouter = Router();
 
@@ -62,7 +84,6 @@ patientRouter.get('/check-eligibility', async (req, res) => {
         success: true,
         data: {
           isFollowUpEligible: false,
-          patientName: patient.name,
           message: 'First time consulting this doctor',
         },
       });
@@ -90,12 +111,9 @@ patientRouter.get('/check-eligibility', async (req, res) => {
           isFollowUpEligible: true,
           isFreeFollowUp: isFree,
           followUpFee,
-          patientName: patient.name,
-          lastVisitDate: lastVisit.queueDate,
-          daysAgo: diffDays,
+          // No name, date or doctor here: anyone can type a mobile number into this form.
           daysRemaining,
           expiryDate,
-          doctorName: lastVisit.doctor?.displayName,
           message: isFree
             ? `15-Day Free Follow-Up Active (₹0 Fee)! Visited ${diffDays === 0 ? 'today' : `${diffDays} days ago`}. Valid till ${expiryDate}.`
             : `Follow-up OPD active (₹${followUpFee})! Visited ${diffDays === 0 ? 'today' : `${diffDays} days ago`}. Valid till ${expiryDate}.`,
@@ -107,41 +125,28 @@ patientRouter.get('/check-eligibility', async (req, res) => {
       success: true,
       data: {
         isFollowUpEligible: false,
-        patientName: patient.name,
-        lastVisitDate: lastVisit.queueDate,
-        daysAgo: diffDays,
         message: `Previous follow-up window (${followUpWindowDays} days) expired ${diffDays - followUpWindowDays} days ago.`,
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[patient.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 1.5 Verify Previous Visit Reference Number for 15-Day Free Follow-Up
 patientRouter.get('/verify-reference', async (req, res) => {
   try {
-    const { reference, clinicId, doctorId } = req.query;
+    const { reference, clinicId, doctorId, mobile } = req.query;
+    const mobileDigits = typeof mobile === 'string' ? mobile.replace(/\D/g, '') : '';
+    if (mobileDigits.length < 7 || typeof clinicId !== 'string' || !clinicId) {
+      return res.status(400).json({ success: false, error: 'Mobile number and hospital are required to verify a previous visit.' });
+    }
 
     if (!reference || typeof reference !== 'string') {
       return res.status(400).json({ success: false, error: 'Reference number or token ID is required' });
     }
 
     const cleanRef = reference.trim().toUpperCase();
-
-    // Check mock test tags for demo ease
-    if (cleanRef.includes('EXP') || cleanRef === 'OLD-999' || cleanRef === 'INVALID') {
-      return res.json({
-        success: true,
-        data: {
-          isValid: false,
-          reference: cleanRef,
-          daysAgo: 24,
-          visitDate: new Date(Date.now() - 24 * 86400000).toISOString().split('T')[0],
-          message: 'Previous visit was 24 days ago (Exceeded 15-day limit). Free Follow-Up cannot be claimed.',
-        },
-      });
-    }
 
     if (cleanRef.length < 3) {
       return res.json({
@@ -154,23 +159,22 @@ patientRouter.get('/verify-reference', async (req, res) => {
       });
     }
 
-    // Try finding in database
-    const entry = await prisma.queueEntry.findFirst({
+    // Only this mobile number's own visits count, so a guessed token number is useless.
+    const candidates = await prisma.queueEntry.findMany({
       where: {
         OR: [
           { token: { equals: cleanRef, mode: 'insensitive' } },
-          { publicToken: { equals: cleanRef, mode: 'insensitive' } },
-          { id: cleanRef },
+          { publicToken: { equals: reference.trim() } },
         ],
-        ...(clinicId && typeof clinicId === 'string' ? { clinicId } : {}),
+        clinic: { OR: [{ id: clinicId }, { slug: clinicId }] },
+        paymentStatus: { in: ['PAID', 'FREE_FOLLOW_UP'] },
       },
-      include: {
-        doctor: true,
-        patient: true,
-        clinic: true,
-      },
+      include: { doctor: true, patient: true, clinic: true },
       orderBy: { joinedAt: 'desc' },
+      take: 25,
     });
+    const last10 = (v: string | null | undefined) => String(v || '').replace(/\D/g, '').slice(-10);
+    const entry = candidates.find((c) => last10(c.patient?.mobile) === mobileDigits.slice(-10));
 
     if (entry) {
       const now = new Date();
@@ -184,7 +188,6 @@ patientRouter.get('/verify-reference', async (req, res) => {
           data: {
             isValid: true,
             reference: entry.token,
-            patientName: entry.patient?.name,
             doctorName: entry.doctor?.displayName,
             visitDate: entry.queueDate || visitDate.toISOString().split('T')[0],
             daysAgo: diffDays,
@@ -198,7 +201,6 @@ patientRouter.get('/verify-reference', async (req, res) => {
           data: {
             isValid: false,
             reference: entry.token,
-            patientName: entry.patient?.name,
             doctorName: entry.doctor?.displayName,
             visitDate: entry.queueDate || visitDate.toISOString().split('T')[0],
             daysAgo: diffDays,
@@ -208,40 +210,16 @@ patientRouter.get('/verify-reference', async (req, res) => {
       }
     }
 
-    // Fallback demo matching for any standard token format (e.g. CMX-*, A-*, B-*, QL-*, etc.)
-    const isStandardTokenFormat = /^(CMX|QL|REF|TKN|[A-Z])[-_\s]?\d+/i.test(cleanRef);
-    if (isStandardTokenFormat) {
-      const simulatedDaysAgo = 4;
-      const visitDate = new Date(Date.now() - simulatedDaysAgo * 86400000).toLocaleDateString('en-US', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-      return res.json({
-        success: true,
-        data: {
-          isValid: true,
-          reference: cleanRef,
-          patientName: 'Verified Patient',
-          doctorName: 'Dr. Rohan Sharma, MD',
-          visitDate,
-          daysAgo: simulatedDaysAgo,
-          daysRemaining: 11,
-          message: `Verified: Prior consultation record found on ${visitDate} (${simulatedDaysAgo} days ago). 15-Day Free Follow-Up Approved!`,
-        },
-      });
-    }
-
     return res.json({
       success: true,
       data: {
         isValid: false,
         reference: cleanRef,
-        message: 'Reference number not found in hospital ledger. Please check prescription receipt or enter valid Token ID.',
+        message: 'We could not find that token for this mobile number at this hospital.',
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[patient.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -410,15 +388,10 @@ patientRouter.post('/login', async (req, res) => {
       const matched = entries.find((e) => {
         const p = e.patient;
         if (!p) return false;
-        const nameMatches = Boolean(
-          p.name && (
-            p.name.toLowerCase().includes(inputName) ||
-            inputName.includes(p.name.toLowerCase())
-          )
-        );
+        const nameMatches = namesMatch(inputName, p.name);
         const contactMatches = Boolean(
           (p.email && p.email.toLowerCase() === inputContact.toLowerCase()) ||
-          (p.mobile && digitsOnly && p.mobile.replace(/\D/g, '').includes(phoneSuffix))
+          (p.mobile && phoneSuffix.length === 10 && normalizeMobile(p.mobile) === phoneSuffix)
         );
         return nameMatches && contactMatches;
       });
@@ -477,6 +450,7 @@ patientRouter.post('/login', async (req, res) => {
       return res.json({
         success: true,
         publicToken: matched.publicToken,
+        sessionToken: patientSessionFor(matched.patient?.mobile),
         data: {
           ...portalData,
           followUpEligible: true,
@@ -496,15 +470,15 @@ patientRouter.post('/login', async (req, res) => {
 
     const isEmail = inputStr.includes('@');
     const cleanMobile = inputStr.replace(/\D/g, '');
-    const searchSuffix = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : cleanMobile;
+    const searchSuffix = cleanMobile.slice(-10);
+    if (!isEmail && searchSuffix.length < 10) {
+      return res.status(400).json({ success: false, error: 'Please enter your full 10-digit mobile number.' });
+    }
 
-    // Find all patient profiles with this mobile or email across all clinics/tenants
-    const matchingPatients = await prisma.patient.findMany({
-      where: isEmail
-        ? { email: { equals: inputStr, mode: 'insensitive' } }
-        : { mobile: { contains: searchSuffix } },
-      take: 10,
-    });
+    // Find all patient profiles with this exact mobile or email across all clinics/tenants
+    const matchingPatients = isEmail
+      ? await prisma.patient.findMany({ where: { email: { equals: inputStr, mode: 'insensitive' } }, take: 10 })
+      : (await patientsByExactMobile(searchSuffix)).slice(0, 10);
 
     const patientIds = matchingPatients.map((p) => p.id);
 
@@ -513,9 +487,7 @@ patientRouter.post('/login', async (req, res) => {
       patientIds.length > 0
         ? { patientId: { in: patientIds } }
         : {
-            patient: isEmail
-              ? { email: inputStr }
-              : { mobile: { contains: searchSuffix } },
+            id: '__none__',
           };
 
     const allQueueEntries: any[] = await prisma.queueEntry.findMany({
@@ -571,7 +543,7 @@ patientRouter.post('/login', async (req, res) => {
       });
     }
 
-    if (enteredSecret !== storedSecret) {
+    if (!verifySecret(enteredSecret, storedSecret)) {
       return res.status(401).json({
         success: false,
         error: 'Incorrect Password. Please enter the password you created when registering your health vault.',
@@ -590,6 +562,14 @@ patientRouter.post('/login', async (req, res) => {
       emergencyContact: null,
     };
 
+    // Transparently upgrade legacy plaintext vault passwords to a scrypt hash.
+    if (!isHashedSecret(storedSecret)) {
+      const hashed = `PWD:${hashSecret(enteredSecret)}`;
+      for (const p of matchingPatients) {
+        if (secretOf(p)) await prisma.patient.update({ where: { id: p.id }, data: { emergencyContact: hashed } }).catch(() => {});
+      }
+    }
+
     const portalData = formatPatientDataHelper(
       primaryPatient,
       allQueueEntries,
@@ -599,10 +579,11 @@ patientRouter.post('/login', async (req, res) => {
 
     return res.json({
       success: true,
+      sessionToken: patientSessionFor((primaryPatient as any)?.mobile || (isEmail ? null : searchSuffix)),
       data: portalData,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[patient.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -636,13 +617,60 @@ patientRouter.post(['/set-pin', '/set-password'], async (req, res) => {
 
     const isEmail = inputStr.includes('@');
     const cleanMobile = inputStr.replace(/\D/g, '');
-    const searchSuffix = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : cleanMobile;
+    const searchSuffix = cleanMobile.slice(-10);
+    if (!isEmail && searchSuffix.length < 10) {
+      return res.status(400).json({ success: false, error: 'Please enter your full 10-digit mobile number.' });
+    }
 
-    const patients = await prisma.patient.findMany({
-      where: isEmail
-        ? { email: { equals: inputStr, mode: 'insensitive' } }
-        : { mobile: { contains: searchSuffix } },
-    });
+    const patients = isEmail
+      ? await prisma.patient.findMany({ where: { email: { equals: inputStr, mode: 'insensitive' } } })
+      : await patientsByExactMobile(searchSuffix);
+
+    // Without SMS OTP we can't prove someone owns a brand-new number, so a vault can only be
+    // created for a number that already has hospital visits (proved with a visit token below).
+    if (patients.length === 0) {
+      return res.status(404).json({
+        success: false,
+        code: 'NO_VISITS_FOR_NUMBER',
+        error: 'No hospital visits found for this number yet. After your first check-in, use the token number on your slip to create your vault.',
+      });
+    }
+
+    // Ownership proof — otherwise anyone could take over a stranger's medical vault by phone number.
+    if (patients.length > 0) {
+      const { currentPassword, publicToken, token } = req.body;
+      const existingSecret = patients.map(secretOf).find(Boolean) || null;
+      const loggedInAsPatient = patients.some((p) => findPatient(req, p.mobile));
+      let proven = loggedInAsPatient;
+      if (!proven && existingSecret && currentPassword) {
+        proven = verifySecret(String(currentPassword).trim(), existingSecret);
+      }
+      if (!proven && !existingSecret && (publicToken || token)) {
+        const ids = patients.map((p) => p.id);
+        const visit = await prisma.queueEntry.findFirst({
+          where: {
+            patientId: { in: ids },
+            OR: [
+              ...(publicToken ? [{ publicToken: String(publicToken).trim() }] : []),
+              ...(token ? [{ token: String(token).trim().toUpperCase() }] : []),
+            ],
+          },
+          include: { patient: true },
+        });
+        // A short token (A-101) is guessable, so it must come with the registered name.
+        proven = !!visit && (!!publicToken && visit.publicToken === String(publicToken).trim() || namesMatch(name, visit.patient?.name));
+      }
+      if (!proven) {
+        return res.status(403).json({
+          success: false,
+          code: existingSecret ? 'PASSWORD_ALREADY_SET' : 'OWNERSHIP_PROOF_REQUIRED',
+          error: existingSecret
+            ? 'A password is already set for this number. Please log in, or enter your current password to change it.'
+            : 'To protect your medical records, enter the token number from your OPD slip (e.g. A-101) together with your registered name.',
+        });
+      }
+    }
+    const storedHash = `PWD:${hashSecret(rawSecret)}`;
 
     let primaryPatient = patients[0];
     if (patients.length > 0) {
@@ -650,7 +678,7 @@ patientRouter.post(['/set-pin', '/set-password'], async (req, res) => {
         await prisma.patient.update({
           where: { id: p.id },
           data: {
-            emergencyContact: `PWD:${rawSecret}`,
+            emergencyContact: storedHash,
             name: name && name.trim() ? name.trim() : p.name,
           },
         });
@@ -664,7 +692,7 @@ patientRouter.post(['/set-pin', '/set-password'], async (req, res) => {
             name: name && name.trim() ? name.trim() : 'Patient',
             mobile: isEmail ? '' : cleanMobile,
             email: isEmail ? inputStr : null,
-            emergencyContact: `PWD:${rawSecret}`,
+            emergencyContact: storedHash,
           },
         });
       }
@@ -673,9 +701,7 @@ patientRouter.post(['/set-pin', '/set-password'], async (req, res) => {
     // Retrieve all patient queue entries to build instant portal payload
     const allQueueEntries = await prisma.queueEntry.findMany({
       where: {
-        patient: isEmail
-          ? { email: { equals: inputStr, mode: 'insensitive' } }
-          : { mobile: { contains: searchSuffix } },
+        patientId: { in: patients.length ? patients.map((p) => p.id) : [primaryPatient?.id || '__none__'] },
       },
       orderBy: { joinedAt: 'desc' },
       include: {
@@ -696,11 +722,12 @@ patientRouter.post(['/set-pin', '/set-password'], async (req, res) => {
 
     res.json({
       success: true,
+      sessionToken: patientSessionFor(primaryPatient?.mobile || (isEmail ? null : searchSuffix)),
       data: portalData,
       message: 'Universal Health Vault Password successfully created! You can now log in anytime to access and download your medical records.',
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[patient.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -708,6 +735,9 @@ patientRouter.post(['/set-pin', '/set-password'], async (req, res) => {
 patientRouter.get('/history/:mobile', async (req, res) => {
   try {
     const { mobile } = req.params;
+    if (!findPatient(req, mobile) && !(req.principals || []).some((p) => p.role === 'FOUNDER')) {
+      return denyAuth(res, (req.principals || []).length ? 403 : 401);
+    }
 
     const patient = await prisma.patient.findFirst({
       where: { mobile },
@@ -809,7 +839,7 @@ patientRouter.get('/history/:mobile', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[patient.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -817,10 +847,14 @@ patientRouter.get('/history/:mobile', async (req, res) => {
 // 6. Patient Google Sign-In / Firebase Authentication Integration
 patientRouter.post('/google-login', async (req, res) => {
   try {
-    const { email, name, photoURL, uid } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, error: 'Google email is required' });
+    const { idToken, photoURL } = req.body;
+    const verified = await verifyFirebaseIdToken(idToken);
+    if (!verified) {
+      return res.status(401).json({ success: false, error: 'Google sign-in could not be verified. Please try again.' });
     }
+    const email = verified.email;
+    const name = verified.name;
+    const uid = verified.uid;
 
     const cleanEmail = String(email).trim().toLowerCase();
 
@@ -910,6 +944,7 @@ patientRouter.post('/google-login', async (req, res) => {
     res.json({
       success: true,
       message: 'Google authentication successful',
+      sessionToken: patientSessionFor(patientProfile.mobile),
       data: {
         patient: {
           id: patientProfile.id,
@@ -966,6 +1001,6 @@ patientRouter.post('/google-login', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[patient.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });

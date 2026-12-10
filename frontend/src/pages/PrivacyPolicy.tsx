@@ -43,7 +43,7 @@ export const PrivacyPolicy: React.FC = () => {
           <div className="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-8">
             <Link
               to="/"
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors mb-2"
+              className="inline-flex items-center gap-1.5 min-h-[24px] text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors mb-2"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Home</span>
@@ -536,13 +536,13 @@ export const PrivacyPolicy: React.FC = () => {
           <div className="p-6 bg-slate-100 dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
             <span className="text-slate-600 dark:text-slate-400 font-medium">Explore related legal frameworks:</span>
             <div className="flex items-center gap-4 flex-wrap">
-              <Link to="/terms" className="text-blue-600 dark:text-blue-400 font-bold hover:underline">
+              <Link to="/terms" className="inline-flex items-center min-h-[24px] text-blue-600 dark:text-blue-400 font-bold hover:underline">
                 Terms of Service ➔
               </Link>
-              <Link to="/security" className="text-blue-600 dark:text-blue-400 font-bold hover:underline">
+              <Link to="/security" className="inline-flex items-center min-h-[24px] text-blue-600 dark:text-blue-400 font-bold hover:underline">
                 Security Architecture ➔
               </Link>
-              <Link to="/refund-policy" className="text-blue-600 dark:text-blue-400 font-bold hover:underline">
+              <Link to="/refund-policy" className="inline-flex items-center min-h-[24px] text-blue-600 dark:text-blue-400 font-bold hover:underline">
                 Refund Policy ➔
               </Link>
             </div>

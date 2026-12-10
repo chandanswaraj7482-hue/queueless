@@ -46,6 +46,7 @@ import {
 } from '../data/commercialData';
 import { playClinicChime } from '../utils/audio';
 
+import { setAuthSession } from '../utils/auth';
 import { API_BASE_URL } from '../config/api';
 export const HospitalOnboarding: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -238,13 +239,25 @@ export const HospitalOnboarding: React.FC = () => {
 
   // Handle Official Cashfree or Dodo Payments Return Callback (?cf_order_id=... or ?dodo_order_id=...)
   useEffect(() => {
-    const cfOrderId = searchParams.get('cf_order_id') || searchParams.get('dodo_order_id');
+    const cfOrderId = searchParams.get('dodo_order_id');
     const pendingRaw = typeof window !== 'undefined' ? sessionStorage.getItem('queueless_pending_onboarding') : null;
     if (!cfOrderId || !pendingRaw) return;
+    const returnStatus = (searchParams.get('status') || '').toLowerCase();
+    if (['failed', 'cancelled', 'canceled'].includes(returnStatus)) {
+      setPaymentCancelledNotice('Payment was not completed. Your details are saved, so you can try again.');
+      return;
+    }
 
-    sessionStorage.removeItem('queueless_pending_onboarding');
     try {
       const saved = JSON.parse(pendingRaw);
+      // Restore the form so the final screen shows the credentials that were actually set.
+      if (saved.hospitalName) setHospitalName(saved.hospitalName);
+      if (saved.slug) setSlug(saved.slug);
+      if (saved.adminEmail) setAdminEmail(saved.adminEmail);
+      if (saved.adminPassword) setAdminPassword(saved.adminPassword);
+      if (saved.receptionPin) setReceptionPin(saved.receptionPin);
+      if (saved.doctorPin) setDoctorPin(saved.doctorPin);
+      if (saved.doctorCabinSlug) setDoctorCabinSlug(saved.doctorCabinSlug);
       setIsProcessing(true);
       setCurrentStep(4);
       fetch(`${API_BASE_URL}/api/v1/clinics/subscribe`, {
@@ -258,9 +271,12 @@ export const HospitalOnboarding: React.FC = () => {
           phone: saved.phone?.trim(),
           adminEmail: saved.adminEmail?.trim(),
           adminPassword: saved.adminPassword?.trim(),
-          receptionPassword: saved.receptionPin?.trim() || '2026',
-          doctorPin: saved.doctorPin?.trim() || '1234',
-          doctorPassword: saved.doctorPin?.trim() || '1234',
+          receptionPassword: saved.receptionPin?.trim() || '',
+          doctorPin: saved.doctorPin?.trim() || '',
+          doctorPassword: saved.doctorPin?.trim() || '',
+          paymentRef: cfOrderId,
+          dodoPaymentId: searchParams.get('payment_id') || undefined,
+          dodoSubscriptionId: searchParams.get('subscription_id') || undefined,
           planId: saved.planId || 'STARTER',
           planName: saved.planId || 'STARTER',
           billingCycle: saved.billingCycle || 'MONTHLY',
@@ -269,7 +285,7 @@ export const HospitalOnboarding: React.FC = () => {
           whatsappAddon: !!saved.whatsappAddon,
           tokenSurgeAddon: !!saved.tokenSurgeAddon,
           totalAmount: saved.totalAmount || 0,
-          paymentMethod: 'CASHFREE',
+          paymentMethod: 'DODOPAYMENTS',
           autopay: {
             status: 'ACTIVE',
             mandateId: cfOrderId,
@@ -286,14 +302,19 @@ export const HospitalOnboarding: React.FC = () => {
         .then((r) => r.json())
         .then((resData) => {
           if (resData?.success && resData?.data) {
+            // Payment used: only now drop the saved form (it holds the admin password).
+            sessionStorage.removeItem('queueless_pending_onboarding');
+            if (resData.data.sessionToken && resData.data.clinic?.id) {
+              setAuthSession('ADMIN', { clinicId: resData.data.clinic.id, name: resData.data.clinic.name, token: resData.data.sessionToken });
+            }
             setProvisionedData(resData.data);
             setCurrentStep(5);
             playClinicChime();
           } else {
-            setErrorMsg(resData?.error || 'Provisioning failed after Cashfree return.');
+            setErrorMsg(resData?.error || 'We could not finish setting up your workspace. Please refresh in a few seconds.');
           }
         })
-        .catch(() => setErrorMsg('Network error finalizing workspace after Cashfree payment.'))
+        .catch(() => setErrorMsg('Network error while finishing setup. Please refresh this page to retry.'))
         .finally(() => setIsProcessing(false));
     } catch {}
   }, []);
@@ -307,6 +328,10 @@ export const HospitalOnboarding: React.FC = () => {
     }
     if (!adminEmail.trim() || !adminPassword.trim()) {
       setErrorMsg('Please specify Admin Login Email and Password');
+      return;
+    }
+    if (adminPassword.trim().length < 8) {
+      setErrorMsg('Admin password must be at least 8 characters.');
       return;
     }
     setErrorMsg(null);
@@ -380,9 +405,9 @@ export const HospitalOnboarding: React.FC = () => {
           phone: phone.trim(),
           adminEmail: adminEmail.trim(),
           adminPassword: adminPassword.trim(),
-          receptionPassword: receptionPin.trim() || '2026',
-          doctorPin: doctorPin.trim() || '1234',
-          doctorPassword: doctorPin.trim() || '1234',
+          receptionPassword: receptionPin.trim(),
+          doctorPin: doctorPin.trim(),
+          doctorPassword: doctorPin.trim(),
           planId: selectedPlan.id,
           planName: selectedPlan.name,
           billingCycle,
@@ -403,11 +428,9 @@ export const HospitalOnboarding: React.FC = () => {
       const resData = await response.json();
 
       if (resData.success && resData.data) {
+        // Never keep staff passwords in browser storage; only non-secret display info.
         const enrichedClinic = {
           ...resData.data.clinic,
-          adminPassword: adminPassword.trim(),
-          receptionPin: receptionPin.trim() || '2026',
-          doctorPin: doctorPin.trim() || '1234',
           doctorCabinSlug: doctorCabinSlug.trim() || 'cabin-1',
           autopay: autopayRecord,
         };
@@ -417,135 +440,30 @@ export const HospitalOnboarding: React.FC = () => {
         setCurrentStep(5);
         playClinicChime();
 
-        // Save into local registered hospitals list
         try {
           const storedHospitals = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-          storedHospitals[slug.trim()] = enrichedClinic;
+          storedHospitals[slug.trim()] = { id: enrichedClinic.id, name: enrichedClinic.name, slug: enrichedClinic.slug, address: enrichedClinic.address };
           localStorage.setItem('queueless_registered_hospitals', JSON.stringify(storedHospitals));
         } catch (e) { }
 
-        // Save auth into localStorage so they are immediately logged in
+        // Log the new admin straight in with the server-issued session
+        if (resData.data.sessionToken) {
+          setAuthSession('ADMIN', { clinicId: enrichedClinic.id, name: enrichedClinic.name, token: resData.data.sessionToken });
+        }
         localStorage.setItem(
           'queueless_auth',
           JSON.stringify({
-            clinic: enrichedClinic,
+            clinic: { id: enrichedClinic.id, name: enrichedClinic.name, slug: enrichedClinic.slug },
             role: 'ADMIN',
             timestamp: Date.now(),
           })
         );
       } else {
-        // Fallback provisioning
-        const fallbackClinic = {
-          id: 'clinic_' + slug.trim(),
-          name: hospitalName.trim(),
-          slug: slug.trim(),
-          address: address.trim() || 'Main Clinical Campus',
-          plan: selectedPlan.id,
-          planId: selectedPlan.id,
-          planName: selectedPlan.name,
-          billingCycle,
-          currency: currencyCode,
-          adminPassword: adminPassword.trim(),
-          receptionPin: receptionPin.trim() || '2026',
-          doctorPin: doctorPin.trim() || '1234',
-          doctorCabinSlug: doctorCabinSlug.trim() || 'cabin-1',
-          doctorsLimit: selectedPlan.id === 'STARTER' ? 3 : selectedPlan.id === 'ENTERPRISE' ? 999 : 12,
-          tokenCreditsAllocated: selectedPlan.id === 'STARTER' ? 1500 : selectedPlan.id === 'ENTERPRISE' ? 50000 : 10000,
-          tokenCreditsRemaining: selectedPlan.id === 'STARTER' ? 1500 : selectedPlan.id === 'ENTERPRISE' ? 50000 : 10000,
-          adminEmail: adminEmail.trim(),
-          status: 'ACTIVE',
-          isWhiteLabel: hardwareAddon,
-          autopay: autopayRecord,
-          settings: JSON.stringify({
-            planId: selectedPlan.id,
-            planName: selectedPlan.name,
-            billingCycle,
-            currency: currencyCode,
-            doctorsLimit: selectedPlan.id === 'STARTER' ? 3 : selectedPlan.id === 'ENTERPRISE' ? 999 : 12,
-            tokenCreditsAllocated: selectedPlan.id === 'STARTER' ? 1500 : selectedPlan.id === 'ENTERPRISE' ? 50000 : 10000,
-            isWhiteLabel: hardwareAddon,
-            autopay: autopayRecord,
-          }),
-        };
-        const fallbackData = {
-          invoiceId: 'INV-' + Math.floor(100000 + Math.random() * 900000),
-          clinic: fallbackClinic,
-          autopay: autopayRecord,
-        };
-        try {
-          const storedHospitals = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-          storedHospitals[slug.trim()] = fallbackClinic;
-          localStorage.setItem('queueless_registered_hospitals', JSON.stringify(storedHospitals));
-        } catch (e) { }
-
-        localStorage.setItem(
-          'queueless_auth',
-          JSON.stringify({
-            clinic: fallbackClinic,
-            role: 'ADMIN',
-            timestamp: Date.now(),
-          })
-        );
-        setProvisionedData(fallbackData);
-        setCurrentStep(5);
-        playClinicChime();
+        // Do not pretend the hospital was created — show the server's reason (e.g. URL already taken).
+        setErrorMsg(resData?.error || 'Could not create your hospital workspace. Please try again.');
       }
     } catch (err) {
-      // Offline / Cloud fallback provisioning so registration always succeeds
-      const fallbackClinic = {
-        id: 'clinic_' + slug.trim(),
-        name: hospitalName.trim(),
-        slug: slug.trim(),
-        address: address.trim() || 'Main Clinical Campus',
-        plan: selectedPlan.id,
-        planId: selectedPlan.id,
-        planName: selectedPlan.name,
-        billingCycle,
-        currency: currencyCode,
-        adminPassword: adminPassword.trim(),
-        receptionPin: receptionPin.trim() || '2026',
-        doctorPin: doctorPin.trim() || '1234',
-        doctorCabinSlug: doctorCabinSlug.trim() || 'cabin-1',
-        doctorsLimit: selectedPlan.id === 'STARTER' ? 3 : selectedPlan.id === 'ENTERPRISE' ? 999 : 12,
-        tokenCreditsAllocated: selectedPlan.id === 'STARTER' ? 1500 : selectedPlan.id === 'ENTERPRISE' ? 50000 : 10000,
-        tokenCreditsRemaining: selectedPlan.id === 'STARTER' ? 1500 : selectedPlan.id === 'ENTERPRISE' ? 50000 : 10000,
-        adminEmail: adminEmail.trim(),
-        status: 'ACTIVE',
-        isWhiteLabel: hardwareAddon,
-        autopay: autopayRecord,
-        settings: JSON.stringify({
-          planId: selectedPlan.id,
-          planName: selectedPlan.name,
-          billingCycle,
-          currency: currencyCode,
-          doctorsLimit: selectedPlan.id === 'STARTER' ? 3 : selectedPlan.id === 'ENTERPRISE' ? 999 : 12,
-          tokenCreditsAllocated: selectedPlan.id === 'STARTER' ? 1500 : selectedPlan.id === 'ENTERPRISE' ? 50000 : 10000,
-          isWhiteLabel: hardwareAddon,
-          autopay: autopayRecord,
-        }),
-      };
-      const fallbackData = {
-        invoiceId: 'INV-' + Math.floor(100000 + Math.random() * 900000),
-        clinic: fallbackClinic,
-        autopay: autopayRecord,
-      };
-      try {
-        const storedHospitals = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-        storedHospitals[slug.trim()] = fallbackClinic;
-        localStorage.setItem('queueless_registered_hospitals', JSON.stringify(storedHospitals));
-      } catch (e) { }
-
-      localStorage.setItem(
-        'queueless_auth',
-        JSON.stringify({
-          clinic: fallbackClinic,
-          role: 'ADMIN',
-          timestamp: Date.now(),
-        })
-      );
-      setProvisionedData(fallbackData);
-      setCurrentStep(5);
-      playClinicChime();
+      setErrorMsg('Could not reach the Queueless server. Please check your connection and try again.');
     } finally {
       setIsProcessing(false);
     }

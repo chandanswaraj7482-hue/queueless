@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
-import { socket } from '../utils/socket';
+import { socket, startLivePolling } from '../utils/socket';
 import {
   Clock,
   CheckCircle2,
@@ -50,6 +50,7 @@ import {
 } from 'lucide-react';
 import { playClinicChime, playClinicVoiceAnnouncement } from '../utils/audio';
 
+import { setPatientToken } from '../utils/auth';
 import { API_BASE_URL } from '../config/api';
 import { ClinicalIntercomChatbot } from '../components/ClinicalIntercomChatbot';
 const RATING_LABELS: { [key: number]: string } = {
@@ -333,10 +334,12 @@ export const PatientStatus: React.FC = () => {
           mobile: patientIdentifier,
           password: vaultPasswordInput.trim(),
           name: data?.patientName || 'Patient',
+          publicToken: data?.publicToken || publicToken,
         }),
       });
       const resJson = await res.json();
       if (resJson.success) {
+        if (resJson.sessionToken) setPatientToken(resJson.sessionToken);
         setVaultPasswordSuccess(true);
         setData((prev: any) => ({ ...prev, hasVaultPassword: true }));
         try {
@@ -491,13 +494,14 @@ export const PatientStatus: React.FC = () => {
             }
           }
 
+          setError(null);
           setData(fetchedData);
         } else {
           setError(resData.error || 'Token not found');
         }
       })
       .catch(() => {
-        // Resilient offline / cloud fallback: read from local entries or provide realistic active pass
+        // Offline: use this phone's saved copy of the pass if there is one
         try {
           const stored = JSON.parse(localStorage.getItem('queueless_local_entries') || '{}');
           if (publicToken && stored[publicToken]) {
@@ -507,30 +511,11 @@ export const PatientStatus: React.FC = () => {
           }
         } catch (e) {}
 
-        const fallbackPass: PatientQueueData = {
-          id: 'pass-' + (publicToken || '1'),
-          token: publicToken?.startsWith('QL-') ? `A-${publicToken.slice(3, 6)}` : 'A-102',
-          hasToken: true,
-          status: 'WAITING',
-          patientName: 'Verified Patient',
-          patientMobile: '+91 98765 43210',
-          clinicName: 'City Health Multi-Specialty Hospital',
-          clinicAddress: 'Suite 402, Metro Healthcare Towers, MG Road',
-          clinicPhone: '+91 98765 43210',
-          doctorName: 'Dr. Rohan Sharma, MD',
-          doctorSpecialty: 'Orthopedic & Joint Care (Cabin 1)',
-          roomNumber: 'Cabin 1',
-          patientsAhead: 1,
-          estimatedWaitMinutes: '4',
-          currentlyServing: 'A-101',
-          joinedAt: new Date(Date.now() - 12 * 60000).toISOString(),
-          feeAmount: 250,
-          paymentStatus: 'PAID',
-          visitReason: 'General Consultation OPD',
-          publicToken: publicToken || 'QL-84920',
-        };
-        setData(fallbackPass);
-        setError(null);
+        // Never invent a pass: keep what is already on screen, otherwise say we're offline.
+        setData((prev) => {
+          if (!prev) setError("We can't reach the hospital right now. Retrying automatically…");
+          return prev;
+        });
       })
       .finally(() => setLoading(false));
   };
@@ -558,7 +543,7 @@ export const PatientStatus: React.FC = () => {
       fetchStatus();
     });
 
-    const interval = setInterval(fetchStatus, 3000);
+    const interval = startLivePolling(fetchStatus);
 
     return () => {
       socket.off('queue_updated');
@@ -568,12 +553,17 @@ export const PatientStatus: React.FC = () => {
     };
   }, [publicToken]);
 
+  // Join this clinic's live room so calls/updates arrive instantly (re-joined automatically on reconnect)
+  useEffect(() => {
+    if (data?.clinicId) socket.emit('join_clinic', data.clinicId);
+  }, [data?.clinicId]);
+
   const handleUpdateVirtualWait = async (loc: 'LOBBY' | 'CAR' | 'CAFE') => {
     setVirtualLocation(loc);
     setUpdatingLocation(true);
     setLocationSuccessMsg(null);
     try {
-      const entryId = data?.id || publicToken;
+      const entryId = data?.publicToken || publicToken;
       const res = await fetch(`${API_BASE_URL}/api/v1/queue/${entryId}/virtual-wait`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

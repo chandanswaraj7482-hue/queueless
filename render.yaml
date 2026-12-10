@@ -18,14 +18,41 @@ services:
       - key: PORT
         value: 10000
       - key: DATABASE_URL
-        value: postgresql://neondb_owner:npg_2XhIVRtx8Wwu@ep-orange-paper-bcwcy672-pooler.c-16.us-east-1.aws.neon.tech/neondb?sslmode=require
+        sync: false # secret: set in the Render dashboard, never in git
       - key: DATABASE_URL_POOLED
-        value: postgresql://neondb_owner:npg_2XhIVRtx8Wwu@ep-orange-paper-bcwcy672-pooler.c-16.us-east-1.aws.neon.tech/neondb?sslmode=require
+        sync: false # secret: set in the Render dashboard, never in git
       - key: RESEND_API_KEY
-        value: re_B5ZnyzJr_H8eeAr7FPNZ5RQCd7rdNJGDc
+        sync: false # secret: set in the Render dashboard, never in git
       - key: FROM_EMAIL
         value: onboarding@resend.dev
       - key: FROM_NAME
         value: Queueless Healthcare OS
       - key: CORS_ORIGIN
         value: https://queueless-os.vercel.app
+      - key: SESSION_SECRET
+        sync: false
+      # Same value as SOCKET_RELAY_SECRET on Vercel: lets the Vercel API push live events here.
+      - key: SOCKET_RELAY_SECRET
+        sync: false
+      - key: FOUNDER_PASSWORD
+        sync: false
+      - key: DODO_PAYMENTS_API_KEY
+        sync: false
+      - key: DODO_WEBHOOK_SECRET
+        sync: false
+      - key: DODO_ENVIRONMENT
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: CASHFREE_APP_ID
+        sync: false
+      - key: CASHFREE_SECRET_KEY
+        sync: false
+      - key: CASHFREE_ENVIRONMENT
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false

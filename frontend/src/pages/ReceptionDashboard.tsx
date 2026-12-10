@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
-import { socket, broadcastLocalSync, clinicalSyncChannel } from '../utils/socket';
+import { socket, broadcastLocalSync, clinicalSyncChannel, startLivePolling } from '../utils/socket';
 import {
   Users,
   PhoneCall,
@@ -140,24 +140,6 @@ export const ReceptionDashboard: React.FC = () => {
     setLoggingIn(true);
     setLoginError(null);
 
-    const checkLocalCustomPin = () => {
-      try {
-        const storedHospitals = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-        const currentHosp = (slug && storedHospitals[slug]) || Object.values(storedHospitals).find((h: any) => h.id === clinicId || h.slug === activeSlug);
-        if (
-          pwd.trim() === 'reception123' ||
-          pwd.trim() === 'admin123' ||
-          (currentHosp && (pwd.trim() === currentHosp.receptionPin || pwd.trim() === currentHosp.adminPassword))
-        ) {
-          setAuthSession('RECEPTION', { clinicId: currentHosp?.id || clinicId || 'city-health', name: 'Master Reception' });
-          setIsAuthenticated(true);
-          setReceptionPasswordInput('');
-          return true;
-        }
-      } catch (e) {}
-      return false;
-    };
-
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/clinics/auth/verify`, {
         method: 'POST',
@@ -169,16 +151,14 @@ export const ReceptionDashboard: React.FC = () => {
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        setAuthSession('RECEPTION', { clinicId: data.clinicId, name: data.name });
+      if (data.success && data.sessionToken) {
+        setAuthSession('RECEPTION', { clinicId: data.clinicId, name: data.name, token: data.sessionToken });
         setIsAuthenticated(true);
         setReceptionPasswordInput('');
       } else {
-        if (checkLocalCustomPin()) return;
         setLoginError(data.error || 'Incorrect password.');
       }
     } catch (err) {
-      if (checkLocalCustomPin()) return;
       setLoginError('Incorrect password. Please contact your hospital administrator.');
     } finally {
       setLoggingIn(false);
@@ -294,6 +274,8 @@ export const ReceptionDashboard: React.FC = () => {
   // Load Clinic & Queue with Date Range Filtering
   const fetchQueue = async () => {
     try {
+      // Wait until the real clinic has loaded (the initial id is only a placeholder).
+      if (clinicId === '85234de5-9582-4220-a9c7-e862fa7e742d') return;
       const isAll = datePreset === 'ALL';
       const qUrl = isAll
         ? `${API_BASE_URL}/api/v1/queue/clinics/${clinicId}/today?date=ALL`
@@ -377,7 +359,7 @@ export const ReceptionDashboard: React.FC = () => {
     }
 
     // Resilient Real-Time Fallback Polling (Every 3 seconds)
-    const interval = setInterval(fetchQueue, 3000);
+    const interval = startLivePolling(fetchQueue);
 
     return () => {
       socket.off('queue_updated');
@@ -560,7 +542,7 @@ export const ReceptionDashboard: React.FC = () => {
       if (data.success) {
         // If cash or upi collected at counter immediately
         if (walkInPaymentMode === 'CASH' || walkInPaymentMode === 'UPI') {
-          await fetch(`${API_BASE_URL}/api/v1/clinics/auth/verify`, {
+          await fetch(`${API_BASE_URL}/api/v1/payments/mark-collected-at-desk`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

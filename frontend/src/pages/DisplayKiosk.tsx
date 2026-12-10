@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { socket, clinicalSyncChannel } from '../utils/socket';
-import { playClinicVoiceAnnouncement, playClinicChime, SpeechLanguageMode } from '../utils/audio';
+import { socket, clinicalSyncChannel, startLivePolling } from '../utils/socket';
+import { playClinicVoiceAnnouncement, playClinicChime, SpeechLanguageMode, ANNOUNCEMENT_LANGUAGES } from '../utils/audio';
 import { API_BASE_URL } from '../config/api';
 import {
   Volume2,
@@ -51,23 +51,14 @@ interface DisplayData {
   }>;
 }
 
-const WORLDWIDE_LANGUAGES: { code: SpeechLanguageMode; flag: string; label: string; subhead: string }[] = [
-  { code: 'hi', flag: '🇮🇳', label: 'English + Hindi (हिंदी)', subhead: 'कृपया ध्यान दें' },
-  { code: 'en', flag: '🌐', label: 'Global English', subhead: 'PLEASE PROCEED' },
-  { code: 'bn', flag: '🇮🇳', label: 'English + Bengali (বাংলা)', subhead: 'দয়া করে এগিয়ে যান' },
-  { code: 'ta', flag: '🇮🇳', label: 'English + Tamil (தமிழ்)', subhead: 'தயவுசெய்து வரவும்' },
-  { code: 'te', flag: '🇮🇳', label: 'English + Telugu (తెలుగు)', subhead: 'దయచేసి రండి' },
-  { code: 'kn', flag: '🇮🇳', label: 'English + Kannada (ಕನ್ನಡ)', subhead: 'దయవిಟ್ಟು ಬನ್ನಿ' },
-  { code: 'mr', flag: '🇮🇳', label: 'English + Marathi (मराठी)', subhead: 'कृपया आत यावे' },
-  { code: 'gu', flag: '🇮🇳', label: 'English + Gujarati (ગુજરાતી)', subhead: 'કૃપા કરીને પધારો' },
-  { code: 'pa', flag: '🇮🇳', label: 'English + Punjabi (ਪੰਜਾਬੀ)', subhead: 'ਕਿਰਪਾ ਕਰਕੇ ਆਓ' },
-  { code: 'ml', flag: '🇮🇳', label: 'English + Malayalam (മലയാളം)', subhead: 'ദയവായി വരിക' },
-  { code: 'es', flag: '🇪🇸', label: 'English + Spanish', subhead: 'FAVOR PASAR' },
-  { code: 'ar', flag: '🇦🇪', label: 'English + Arabic', subhead: 'يرجى التوجه' },
-  { code: 'fr', flag: '🇫🇷', label: 'English + French', subhead: 'VEUILLEZ ENTRER' },
-  { code: 'de', flag: '🇩🇪', label: 'English + German', subhead: 'BITTE EINTRETEN' },
-  { code: 'ru', flag: '🇷🇺', label: 'English + Russian', subhead: 'ПРОХОДИТЕ' },
-];
+// Same list and wording the announcer uses (utils/audio.ts), so captions match what is spoken.
+const WORLDWIDE_LANGUAGES: { code: SpeechLanguageMode; flag: string; label: string; subhead: string }[] =
+  ANNOUNCEMENT_LANGUAGES.map((l) => ({
+    code: l.code,
+    flag: l.flag,
+    label: l.code === 'en' ? 'Global English' : `${l.label} (${l.native})`,
+    subhead: l.subhead,
+  }));
 
 export const DisplayKiosk: React.FC = () => {
   const { clinicId: routeClinicId, slug: routeSlug } = useParams<{ clinicId?: string; slug?: string }>();
@@ -87,34 +78,11 @@ export const DisplayKiosk: React.FC = () => {
       id: clinicId,
       name: initialClinicName,
       slug: clinicId,
-      address: 'Suite 402, Metro Healthcare Towers, MG Road',
-      doctors: [
-        { id: 'doc-1', roomNumber: 'Cabin 1', displayName: 'Dr. Rohan Sharma, MD', specialty: 'Orthopedics & Joint Care' },
-        { id: 'doc-2', roomNumber: 'Cabin 2', displayName: 'Dr. Rajiv Mehra, MD', specialty: 'Cardiology' },
-        { id: 'doc-3', roomNumber: 'Cabin 3', displayName: 'Dr. Priya Patel, MBBS', specialty: 'Pediatrics' },
-        { id: 'doc-4', roomNumber: 'Cabin 4', displayName: 'Dr. Amit Roy, MS', specialty: 'General Medicine' },
-      ],
+      address: '',
+      doctors: [],
     },
-    nowServing: [
-      {
-        id: 'b10492',
-        token: 'B-104',
-        status: 'CALLED',
-        doctorId: 'doc-2',
-        doctor: {
-          displayName: 'Dr. Rajiv Mehra, MD',
-          specialty: 'Cardiology',
-          roomNumber: 'Cabin 2',
-        },
-        patient: { name: 'Amit Verma' },
-      },
-    ],
-    nextWaiting: [
-      { id: 'q-next-1', token: 'A-102', doctor: { displayName: 'Dr. Rohan Sharma, MD', roomNumber: 'Cabin 1', specialty: 'Orthopedics' } },
-      { id: 'q-next-2', token: 'B-105', doctor: { displayName: 'Dr. Rajiv Mehra, MD', roomNumber: 'Cabin 2', specialty: 'Cardiology' } },
-      { id: 'q-next-3', token: 'C-201', doctor: { displayName: 'Dr. Priya Patel, MBBS', roomNumber: 'Cabin 3', specialty: 'Pediatrics' } },
-      { id: 'q-next-4', token: 'D-302', doctor: { displayName: 'Dr. Amit Roy, MS', roomNumber: 'Cabin 4', specialty: 'General Medicine' } },
-    ],
+    nowServing: [],
+    nextWaiting: [],
   });
 
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -218,7 +186,7 @@ export const DisplayKiosk: React.FC = () => {
       .then((res) => res.json())
       .then((resData) => {
         let fallbackName = initialClinicName;
-        let fallbackAddress = 'Suite 402, Metro Healthcare Towers, MG Road';
+        let fallbackAddress = '';
         let fallbackLogo = '';
         try {
           const storedHospitals = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
@@ -235,43 +203,18 @@ export const DisplayKiosk: React.FC = () => {
         if (resData.success && resData.data) {
           const clinicObj = resData.data.clinic || {};
           const rawServing = resData.data.nowServing || [];
-          const normalizedNowServing = rawServing.map((item: any, idx: number) => ({
+          // Only real data from the clinic: no invented doctors or tokens on a hospital TV.
+          const normalizedNowServing = rawServing.map((item: any) => ({
             ...item,
             doctor: {
-              roomNumber: item.doctor?.roomNumber || `Cabin ${idx + 1}`,
-              displayName: item.doctor?.displayName || (idx === 0 ? 'Dr. Rajiv Mehra, MD' : 'Dr. Rohan Sharma, MD'),
-              specialty: item.doctor?.specialty || (idx === 0 ? 'Cardiology' : 'Orthopedics & Joint Care'),
+              roomNumber: item.doctor?.roomNumber || '',
+              displayName: item.doctor?.displayName || '',
+              specialty: item.doctor?.specialty || '',
             },
-            patient: item.patient || { name: idx === 0 ? 'Cardiac Patient' : 'Live OPD Patient' },
           }));
 
           const rawWaiting = resData.data.nextWaiting || [];
-          const normalizedNextWaiting =
-            rawWaiting.length > 0
-              ? rawWaiting.map((item: any, idx: number) => ({
-                  ...item,
-                  doctor: {
-                    roomNumber: item.doctor?.roomNumber || `Cabin ${(idx % 4) + 1}`,
-                    displayName:
-                      item.doctor?.displayName ||
-                      (idx === 0
-                        ? 'Dr. Rohan Sharma, MD'
-                        : idx === 1
-                        ? 'Dr. Rajiv Mehra, MD'
-                        : idx === 2
-                        ? 'Dr. Priya Patel, MBBS'
-                        : 'Dr. Amit Roy, MS'),
-                    specialty:
-                      item.doctor?.specialty ||
-                      (idx === 0 ? 'Orthopedics' : idx === 1 ? 'Cardiology' : idx === 2 ? 'Pediatrics' : 'General Medicine'),
-                  },
-                }))
-              : [
-                  { id: 'q-next-1', token: 'A-102', doctor: { displayName: 'Dr. Rohan Sharma, MD', roomNumber: 'Cabin 1', specialty: 'Orthopedics' } },
-                  { id: 'q-next-2', token: 'B-105', doctor: { displayName: 'Dr. Rajiv Mehra, MD', roomNumber: 'Cabin 2', specialty: 'Cardiology' } },
-                  { id: 'q-next-3', token: 'C-201', doctor: { displayName: 'Dr. Priya Patel, MBBS', roomNumber: 'Cabin 3', specialty: 'Pediatrics' } },
-                  { id: 'q-next-4', token: 'D-302', doctor: { displayName: 'Dr. Amit Roy, MS', roomNumber: 'Cabin 4', specialty: 'General Medicine' } },
-                ];
+          const normalizedNextWaiting = rawWaiting.map((item: any) => ({ ...item, doctor: item.doctor || {} }));
 
           const topCalled = normalizedNowServing[0];
 
@@ -340,7 +283,7 @@ export const DisplayKiosk: React.FC = () => {
       clinicalSyncChannel.addEventListener('message', onLocalMessage);
     }
 
-    const interval = setInterval(fetchDisplayData, 2500);
+    const interval = startLivePolling(fetchDisplayData, 2500);
     return () => {
       socket.off('patient_called', onCalled);
       socket.off('queue_updated');
@@ -359,93 +302,65 @@ export const DisplayKiosk: React.FC = () => {
     }
   };
 
-  const defaultCabins = [
-    {
-      id: 'cabin-1',
-      cabinNumber: 'Cabin 1',
-      displayName: 'Dr. Rohan Sharma, MD',
-      specialty: 'Orthopedics & Joint Care',
-      defaultToken: 'A-101',
-    },
-    {
-      id: 'cabin-2',
-      cabinNumber: 'Cabin 2',
-      displayName: 'Dr. Rajiv Mehra, MD',
-      specialty: 'Cardiology',
-      defaultToken: 'B-104',
-    },
-    {
-      id: 'cabin-3',
-      cabinNumber: 'Cabin 3',
-      displayName: 'Dr. Priya Patel, MBBS',
-      specialty: 'Pediatrics',
-      defaultToken: 'C-201',
-    },
-    {
-      id: 'cabin-4',
-      cabinNumber: 'Cabin 4',
-      displayName: 'Dr. Amit Roy, MS',
-      specialty: 'General Medicine',
-      defaultToken: 'D-302',
-    },
-  ];
+  // Cabins come from the clinic's real doctors (up to 4). If no doctors are set up yet,
+  // fall back to whatever is really being served.
+  const realDoctors = ((data.clinic?.doctors || []) as any[]).filter((d) => d && d.active !== false).slice(0, 4);
+  const cabinSources =
+    realDoctors.length > 0
+      ? realDoctors.map((d, idx) => ({
+          id: d.id || `cabin-${idx + 1}`,
+          cabinNumber: d.roomNumber || `Cabin ${idx + 1}`,
+          displayName: d.displayName || '',
+          specialty: d.specialty || '',
+          doctorId: d.id as string | undefined,
+        }))
+      : data.nowServing.slice(0, 4).map((item: any, idx) => ({
+          id: item.id || `cabin-${idx + 1}`,
+          cabinNumber: item.doctor?.roomNumber || `Cabin ${idx + 1}`,
+          displayName: item.doctor?.displayName || '',
+          specialty: item.doctor?.specialty || '',
+          doctorId: item.doctorId as string | undefined,
+        }));
 
-  const activeCabinsList = defaultCabins.map((cab, idx) => {
-    const clinicDoc = data.clinic?.doctors?.find((d) => {
-      const rn = (d.roomNumber || '').toLowerCase();
-      const cn = cab.cabinNumber.toLowerCase();
-      return rn === cn || rn.includes(String(idx + 1));
-    });
-
-    const matchingServing = data.nowServing.find((item) => {
-      const rn = (item.doctor?.roomNumber || '').toLowerCase();
-      const cn = cab.cabinNumber.toLowerCase();
-      return (
-        rn === cn ||
-        rn.includes(String(idx + 1)) ||
-        (item.doctor?.displayName && item.doctor.displayName.includes(cab.displayName.split(' ')[1]))
-      );
-    });
-
-    const token = matchingServing?.token || cab.defaultToken;
-    const isCalling = selectedHeroCabin
-      ? selectedHeroCabin.toLowerCase() === cab.cabinNumber.toLowerCase()
-      : matchingServing?.status === 'CALLED' || idx === 0;
-    const doctorName = clinicDoc?.displayName || matchingServing?.doctor?.displayName || cab.displayName;
-    const specialty = clinicDoc?.specialty || matchingServing?.doctor?.specialty || cab.specialty;
-
+  const activeCabinsList = cabinSources.map((cab) => {
+    const matchingServing: any = data.nowServing.find(
+      (item: any) =>
+        (cab.doctorId && item.doctorId === cab.doctorId) ||
+        (item.doctor?.roomNumber || '').toLowerCase() === cab.cabinNumber.toLowerCase()
+    );
     return {
       id: cab.id,
       cabinNumber: cab.cabinNumber,
-      token,
-      doctorName,
-      specialty,
-      status: isCalling ? ('CALLING' as const) : ('READY' as const),
+      token: (matchingServing?.token as string | undefined) || null,
+      doctorName: cab.displayName || matchingServing?.doctor?.displayName || '',
+      specialty: cab.specialty || matchingServing?.doctor?.specialty || '',
+      status: matchingServing?.status === 'CALLED' ? ('CALLING' as const) : matchingServing ? ('IN_CONSULTATION' as const) : ('READY' as const),
       patientName: matchingServing?.patient?.name,
     };
   });
 
   const heroCabin =
-    activeCabinsList.find((c) => selectedHeroCabin && c.cabinNumber.toLowerCase() === selectedHeroCabin.toLowerCase()) ||
+    activeCabinsList.find((c) => c.token && selectedHeroCabin && c.cabinNumber.toLowerCase() === selectedHeroCabin.toLowerCase()) ||
     activeCabinsList.find((c) => c.status === 'CALLING') ||
-    activeCabinsList[0];
+    activeCabinsList.find((c) => c.token) ||
+    null;
 
   const handleTestVoice = (targetCabinNumber?: string) => {
     const target = targetCabinNumber
       ? activeCabinsList.find((c) => c.cabinNumber === targetCabinNumber)
-      : heroCabin;
-    const testToken = target?.token || 'B-104';
-    const testCabin = target?.cabinNumber || 'Cabin 2';
+      : heroCabin || activeCabinsList[0];
+    const testToken = target?.token || 'A-001'; // sound test only
+    const testCabin = target?.cabinNumber || 'Cabin 1';
     setSelectedHeroCabin(testCabin);
     triggerCallAnnouncement(testToken, testCabin, target?.doctorName);
   };
 
   const primaryServing = {
-    token: heroCabin.token,
+    token: heroCabin?.token || null,
     doctor: {
-      roomNumber: heroCabin.cabinNumber,
-      displayName: heroCabin.doctorName,
-      specialty: heroCabin.specialty,
+      roomNumber: heroCabin?.cabinNumber || '',
+      displayName: heroCabin?.doctorName || '',
+      specialty: heroCabin?.specialty || '',
     },
   };
 
@@ -530,7 +445,7 @@ export const DisplayKiosk: React.FC = () => {
                 key={c.id}
                 onClick={() => handleTestVoice(c.cabinNumber)}
                 className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                  heroCabin.cabinNumber === c.cabinNumber
+                  heroCabin?.cabinNumber === c.cabinNumber
                     ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/50 shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
                 }`}
@@ -587,12 +502,12 @@ export const DisplayKiosk: React.FC = () => {
           {/* ===================================================================== */}
           {/* LEFT SECTION (7 COLS): HERO NOW CALLING (Clean, High Contrast) */}
           {/* ===================================================================== */}
-          <div className="lg:col-span-7 flex flex-col justify-between bg-slate-900/50 border border-slate-800/80 rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden backdrop-blur-md">
+          <div className="lg:col-span-7 min-h-[25rem] lg:min-h-0 flex flex-col justify-between bg-slate-900/50 border border-slate-800/80 rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden backdrop-blur-md">
             {/* Soft Green Top Stripe */}
             <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500/80"></div>
 
             {/* Now Calling Status Pill */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-full text-xs sm:text-sm font-bold uppercase tracking-wider">
                 <Bell className="w-4 h-4 text-emerald-400 animate-bounce" />
                 <span>NOW CALLING • {activeLangConfig.subhead}</span>
@@ -605,8 +520,13 @@ export const DisplayKiosk: React.FC = () => {
             {/* Giant Clean Token (Uncluttered, High Contrast) */}
             <div className="my-auto text-center py-4 sm:py-8">
               <div className="text-8xl sm:text-9xl md:text-[10rem] xl:text-[11.5rem] font-black font-mono tracking-tight text-emerald-400 drop-shadow-[0_0_80px_rgba(52,211,153,0.3)] leading-none select-all transition-transform hover:scale-102">
-                {primaryServing.token}
+                {primaryServing.token || '—'}
               </div>
+              {!primaryServing.token && (
+                <div className="mt-4 text-base sm:text-lg font-semibold text-slate-400">
+                  Waiting for the next patient to be called
+                </div>
+              )}
             </div>
 
             {/* Destination Suite & Doctor (Generous Padding, Clear Typography) */}
@@ -616,10 +536,12 @@ export const DisplayKiosk: React.FC = () => {
                   Please Proceed To
                 </div>
                 <div className="text-4xl sm:text-5xl font-black text-white tracking-tight flex items-center gap-3">
-                  <span>{primaryServing.doctor.roomNumber}</span>
-                  <span className="text-xs font-bold uppercase px-2.5 py-1 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-full">
-                    Door Open
-                  </span>
+                  <span>{primaryServing.doctor.roomNumber || 'Reception'}</span>
+                  {primaryServing.token && (
+                    <span className="text-xs font-bold uppercase px-2.5 py-1 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-full">
+                      Door Open
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -649,14 +571,19 @@ export const DisplayKiosk: React.FC = () => {
                   <span>OPD Consultation Cabins</span>
                 </div>
                 <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-full">
-                  Live 4-Cabin Grid
+                  Live Cabins
                 </span>
               </div>
 
               {/* 2x2 Grid of Cabins */}
               <div className="grid grid-cols-2 gap-3 my-auto py-2">
+                {activeCabinsList.length === 0 && (
+                  <div className="col-span-2 py-6 text-center text-sm text-slate-400">
+                    Cabins appear here once doctors are added in the Hospital Admin.
+                  </div>
+                )}
                 {activeCabinsList.map((c) => {
-                  const isCurrentHero = heroCabin.cabinNumber === c.cabinNumber;
+                  const isCurrentHero = heroCabin?.cabinNumber === c.cabinNumber;
                   return (
                     <div
                       key={c.id}
@@ -680,16 +607,16 @@ export const DisplayKiosk: React.FC = () => {
                           }`}
                         >
                           {isCurrentHero && <span className="w-1.5 h-1.5 rounded-full bg-slate-950"></span>}
-                          {isCurrentHero ? 'Calling' : 'Active'}
+                          {isCurrentHero ? 'Calling' : c.token ? 'In consult' : 'Ready'}
                         </span>
                       </div>
 
                       <div className="my-1.5 text-2xl sm:text-3xl font-black font-mono text-emerald-400 tracking-tight leading-none">
-                        {c.token}
+                        {c.token || '—'}
                       </div>
 
                       <div className="text-xs font-bold text-white truncate">
-                        {c.doctorName.split(',')[0]}
+                        {c.doctorName ? c.doctorName.split(',')[0] : c.cabinNumber}
                       </div>
                       <div className="text-[10px] text-slate-400 font-medium truncate mt-0.5">
                         {c.specialty}
@@ -721,6 +648,11 @@ export const DisplayKiosk: React.FC = () => {
 
               {/* 4 Cards in clean 4-column horizontal grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3">
+                {data.nextWaiting.length === 0 && (
+                  <div className="col-span-2 sm:col-span-4 py-4 text-center text-sm text-slate-400">
+                    No one is waiting right now.
+                  </div>
+                )}
                 {data.nextWaiting.slice(0, 4).map((item, idx) => (
                   <div
                     key={item.id}
@@ -745,7 +677,7 @@ export const DisplayKiosk: React.FC = () => {
               </div>
 
               <div className="mt-3 pt-2 border-t border-slate-800/70 text-center text-[11px] text-slate-400 font-medium">
-                Tokens called in sequence with chime • Estimated wait: ~4-8 mins
+                Tokens are called in order with a chime
               </div>
             </div>
 

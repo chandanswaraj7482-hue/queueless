@@ -111,7 +111,7 @@ export const CommercialNavbar: React.FC<CommercialNavbarProps> = ({
                 <button
                   type="button"
                   onClick={onOpenAuditModal}
-                  className="px-2 py-0.5 sm:px-2.5 rounded-full bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-400/40 text-[9px] sm:text-[10px] font-bold cursor-pointer transition-all inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                  className="min-h-[24px] px-2 py-0.5 sm:px-2.5 rounded-full bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-400/40 text-[9px] sm:text-[10px] font-bold cursor-pointer transition-all inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
                 >
                   <Sparkles className="w-2.5 h-2.5 text-amber-300" />
                   <span>60s OPD Audit ➔</span>

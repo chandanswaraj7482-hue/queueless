@@ -844,7 +844,7 @@ export const BLOG_POSTS: BlogPost[] = [
   "contentHtml": "\n      <h2>The Plight of the Orthopedic Outpatient</h2>\n      <p>Consider an elderly patient presenting with severe knee osteoarthritis or an athlete with a suspected ankle fracture hobbling on crutches. In a conventional hospital setup, their journey is an ordeal:</p>\n      <ol>\n        <li>Queue at main reception to pay ₹600 doctor consultation.</li>\n        <li>Wait 40 minutes to see the orthopedic surgeon, who orders an X-ray.</li>\n        <li>Walk to the radiology billing desk and wait in a second queue to pay for the X-ray.</li>\n        <li>Wait in a third queue outside the X-ray room.</li>\n        <li>Return to the doctor's waiting hall with the film and wait again for re-evaluation.</li>\n        <li>If a plaster or splint is ordered, wait in a fourth queue outside the minor OT/plaster room.</li>\n      </ol>\n      <p>By the time the patient exits, they have spent over 3.5 hours on swollen joints and exhausted their caregivers.</p>\n\n      <h2>Unified Multi-Stage Clinical Pass</h2>\n      <p>With Queueless OS, the patient receives <strong>one single permanent token for their entire visit</strong>:</p>\n      <ul>\n        <li>When the orthopedic doctor clicks <em>\"Order X-Ray\"</em>, the patient token automatically appears on the Radiology console with high priority.</li>\n        <li>Once the radiologist uploads the digital scan, the patient token transitions back to the doctor's <em>\"Review Scan\"</em> queue without requiring another registration desk visit.</li>\n        <li>The patient family tracks each procedural step on their phone, minimizing painful physical displacement across hospital corridors.</li>\n      </ul>\n    "
   },
   {
-    id: 'post-13',
+    id: 'post-21',
     slug: 'nabh-5th-edition-opd-wait-time-compliance-audit',
     title: 'NABH 5th Edition OPD Wait Time Compliance: The Clinical Audit Playbook for Hospitals',
     seoTitle: 'NABH 5th Edition OPD Standards: Clinical Wait Time Audit Playbook 2026',
@@ -886,7 +886,7 @@ export const BLOG_POSTS: BlogPost[] = [
     `
   },
   {
-    id: 'post-14',
+    id: 'post-22',
     slug: 'whatsapp-clinical-communication-1-tap-rx-delivery',
     title: 'WhatsApp-First Healthcare: Why 1-Tap Digital Rx & Queue Alerts Beat Mobile Apps 10 to 1',
     seoTitle: 'WhatsApp-First OPD Healthcare: Digital Rx & Queue Notifications vs Native Apps',
@@ -925,7 +925,7 @@ export const BLOG_POSTS: BlogPost[] = [
     `
   },
   {
-    id: 'post-15',
+    id: 'post-23',
     slug: 'eliminating-opd-revenue-leakage-unbilled-followups',
     title: 'Eliminating OPD Revenue Leakage: Resolving Unbilled Consultations & Walkouts in Polyclinics',
     seoTitle: 'Preventing Hospital OPD Revenue Leakage: Unbilled Follow-Ups & Cash Reconciliation',
@@ -963,7 +963,7 @@ export const BLOG_POSTS: BlogPost[] = [
     `
   },
   {
-    id: 'post-16',
+    id: 'post-24',
     slug: 'white-label-patient-portals-vs-aggregator-platforms',
     title: 'White-Label Patient Portals vs Aggregator Platforms: Safeguarding Hospital Brand Loyalty',
     seoTitle: 'White-Label Hospital Portals vs Third-Party Aggregators: Protecting Patient Data',
@@ -996,7 +996,7 @@ export const BLOG_POSTS: BlogPost[] = [
     `
   },
   {
-    id: 'post-17',
+    id: 'post-25',
     slug: 'managing-seasonal-patient-surges-dengue-flu-protocols',
     title: 'Managing Seasonal Patient Surges: Clinical OPD Protocols for Dengue, Viral & Flu Outbreaks',
     seoTitle: 'Hospital Seasonal Surge OPD Management: Viral Fever & Dengue Queue Flow',
@@ -1029,7 +1029,7 @@ export const BLOG_POSTS: BlogPost[] = [
     `
   },
   {
-    id: 'post-18',
+    id: 'post-26',
     slug: 'dignity-of-hospital-waiting-hall-eliminating-loudspeaker-noise',
     title: 'The Dignity of the Hospital Waiting Hall: Eliminating Peon Shouting & Harsh Loudspeaker Noise',
     seoTitle: 'Hospital Acoustic Dignity: Smart TV Visual Boards vs Peon Shouting & Megaphones',

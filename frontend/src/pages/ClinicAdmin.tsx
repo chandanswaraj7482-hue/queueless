@@ -159,9 +159,9 @@ export const ClinicAdmin: React.FC = () => {
     onConfirm: () => void;
   } | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, ms = 3500) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    setTimeout(() => setToastMessage(null), ms);
   };
 
   // Business Admin Authentication State (Strictly session-based, clear any stale legacy cross-session keys)
@@ -190,12 +190,12 @@ export const ClinicAdmin: React.FC = () => {
     const pwd = masterPwd.trim();
     setSecAdminPassword(pwd);
     setSecReceptionPassword(pwd);
-    const pin = pwd.replace(/\D/g, '').slice(-4) || '1234';
+    const pin = pwd.replace(/\D/g, '').slice(-4);
     setSecDoctorPasswords((prev) =>
       prev.map((doc) => ({
         ...doc,
         password: pwd,
-        pin: pin.length === 4 ? pin : '1234',
+        pin: pin.length === 4 ? pin : '', // blank = keep each doctor's current PIN
       }))
     );
     setToastMessage('Applied same master password to Admin, Reception, and all Doctors! Click "Save All Security Passwords" to persist.');
@@ -216,31 +216,15 @@ export const ClinicAdmin: React.FC = () => {
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        setAuthSession('ADMIN', { clinicId: data.clinicId, name: data.name });
+      if (data.success && data.sessionToken) {
+        setAuthSession('ADMIN', { clinicId: data.clinicId, name: data.name, token: data.sessionToken });
         setIsAuthenticated(true);
         setAdminPasswordInput('');
       } else {
-        const stored = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}')[activeSlug || ''];
-        const validPwd = stored?.adminPassword || 'admin123';
-        if (pwd.trim() === validPwd || pwd.trim() === 'admin123') {
-          setAuthSession('ADMIN', { clinicId: clinic?.id || activeSlug, name: clinic?.name || 'Clinic Admin' });
-          setIsAuthenticated(true);
-          setAdminPasswordInput('');
-          return;
-        }
         setLoginError(data.error || 'Incorrect password.');
       }
     } catch (err) {
-      const stored = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}')[activeSlug || ''];
-      const validPwd = stored?.adminPassword || 'admin123';
-      if (pwd.trim() === validPwd || pwd.trim() === 'admin123') {
-        setAuthSession('ADMIN', { clinicId: clinic?.id || activeSlug, name: clinic?.name || 'Clinic Admin' });
-        setIsAuthenticated(true);
-        setAdminPasswordInput('');
-      } else {
-        setLoginError('Incorrect password.');
-      }
+      setLoginError('Could not reach the hospital server. Please check your connection and try again.');
     } finally {
       setLoggingIn(false);
     }
@@ -267,16 +251,17 @@ export const ClinicAdmin: React.FC = () => {
       const res = await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}/security`);
       const data = await res.json();
       if (data.success && data.data) {
-        setSecAdminPassword(data.data.adminPassword);
-        setSecReceptionPassword(data.data.receptionPassword);
+        // Passwords are stored hashed and never sent back: fields start empty (= keep current).
+        setSecAdminPassword('');
+        setSecReceptionPassword('');
         setSecDoctorPasswords(
           data.data.doctors.map((d: any) => ({
             doctorId: d.id,
             name: d.name,
             specialty: d.specialty,
             roomNumber: d.roomNumber,
-            password: d.password,
-            pin: d.pin,
+            password: '',
+            pin: '',
           }))
         );
       }
@@ -323,6 +308,10 @@ export const ClinicAdmin: React.FC = () => {
       const data = await res.json();
       if (data.success) {
         showToast('✓ Staff & Doctor passwords successfully updated by Business Admin!');
+        // Stored as hashes: clear the typed values instead of keeping them on screen.
+        setSecAdminPassword('');
+        setSecReceptionPassword('');
+        setSecDoctorPasswords((prev) => prev.map((d) => ({ ...d, password: '', pin: '' })));
       } else {
         showToast(data.error || 'Failed to update passwords');
       }
@@ -815,7 +804,7 @@ export const ClinicAdmin: React.FC = () => {
         });
         showToast('Doctor details updated!');
       } else {
-        await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}/doctors`, {
+        const addRes = await fetch(`${API_BASE_URL}/api/v1/clinics/${clinic.id}/doctors`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -823,11 +812,22 @@ export const ClinicAdmin: React.FC = () => {
             specialty: docSpecialty,
             roomNumber: docRoom,
             active: docActive,
-            pin: docPin ? docPin.trim() : '1234',
-            password: docPassword ? docPassword.trim() : (docPin ? docPin.trim() : 'doctor123'),
+            pin: docPin ? docPin.trim() : undefined,
+            password: docPassword ? docPassword.trim() : undefined,
           }),
         });
-        showToast('New doctor added to OPD roster!');
+        const added = await addRes.json().catch(() => ({}));
+        if (!added?.success) {
+          showToast(added?.error || 'Could not add doctor');
+          return;
+        }
+        // The server makes a random PIN when none was typed; it is shown only this once.
+        showToast(
+          added.generatedPin
+            ? `New doctor added. Login PIN: ${added.generatedPin} (note it down, it won't be shown again)`
+            : 'New doctor added to OPD roster!',
+          added.generatedPin ? 20000 : 3500
+        );
       }
       setShowDoctorModal(false);
       resetDoctorForm();
@@ -894,7 +894,7 @@ export const ClinicAdmin: React.FC = () => {
       if (data.success) {
         showToast('✓ Doctor PIN successfully updated by Hospital Admin!');
         setSecDoctorPasswords((prev) =>
-          prev.map((s) => (s.doctorId === docId ? { ...s, pin: newPin.trim(), password: newPin.trim() } : s))
+          prev.map((s) => (s.doctorId === docId ? { ...s, pin: '', password: '' } : s))
         );
         fetchClinicData();
       } else {
@@ -1177,7 +1177,7 @@ export const ClinicAdmin: React.FC = () => {
                   onClick={() => setShowLoginPassword(!showLoginPassword)}
                   aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
                   title={showLoginPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3.5 top-3 text-slate-400 dark:text-slate-500 hover:text-slate-600"
+                  className="absolute right-2.5 top-2 p-1 text-slate-400 dark:text-slate-500 hover:text-slate-600"
                 >
                   {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -1823,7 +1823,7 @@ export const ClinicAdmin: React.FC = () => {
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-bold text-slate-500 uppercase">Doctor Login PIN:</span>
                         <span className="text-[11px] font-mono font-black text-indigo-600 dark:text-indigo-400">
-                          PIN: {secDoctorPasswords.find(s => s.doctorId === doc.id)?.pin || '1234'}
+                          PIN set • hidden
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 pt-0.5">
@@ -3054,9 +3054,9 @@ export const ClinicAdmin: React.FC = () => {
                     type={showSecPasswords['ADMIN'] ? 'text' : 'password'}
                     value={secAdminPassword}
                     onChange={(e) => setSecAdminPassword(e.target.value)}
-                    placeholder="Enter Admin Master Password (min 8 chars)"
+                    placeholder="New admin password (min 8) — blank keeps current"
+                    autoComplete="new-password"
                     className="w-full px-4 py-2.5 text-xs font-mono font-bold rounded-xl border border-indigo-200 bg-white dark:bg-slate-900 pr-10 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    required
                   />
                   <button
                     type="button"
@@ -3095,9 +3095,9 @@ export const ClinicAdmin: React.FC = () => {
                     type={showSecPasswords['RECEPTION'] ? 'text' : 'password'}
                     value={secReceptionPassword}
                     onChange={(e) => setSecReceptionPassword(e.target.value)}
-                    placeholder="Enter Reception Password (min 6 chars)"
+                    placeholder="New reception password (min 6) — blank keeps current"
+                    autoComplete="new-password"
                     className="w-full px-4 py-2.5 text-xs font-mono font-bold rounded-xl border border-emerald-200 bg-white dark:bg-slate-900 pr-10 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    required
                   />
                   <button
                     type="button"
@@ -3143,7 +3143,7 @@ export const ClinicAdmin: React.FC = () => {
                               updated[idx].password = e.target.value;
                               setSecDoctorPasswords(updated);
                             }}
-                            placeholder="Password"
+                            placeholder="New password (blank = keep)"
                             className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 pr-8 focus:outline-none focus:ring-1 focus:ring-sky-500"
                           />
                           <button
@@ -3167,7 +3167,7 @@ export const ClinicAdmin: React.FC = () => {
                             updated[idx].pin = e.target.value;
                             setSecDoctorPasswords(updated);
                           }}
-                          placeholder="••••"
+                          placeholder="New PIN"
                           className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-center tracking-widest focus:outline-none focus:ring-1 focus:ring-sky-500"
                         />
                       </div>

@@ -39,10 +39,12 @@ export const securityHeadersMiddleware = helmet({
 // LAYER 2: ANTI-DDOS & BRUTE-FORCE RATE LIMITERS
 // ============================================================================
 
-// General API Rate Limiter (300 requests per 15 minutes)
+// General API Rate Limiter. Live screens (reception, doctor, TV, patient phones) refresh every
+// few seconds and a whole hospital often shares one public IP, so this must be generous:
+// 1500 requests / 5 minutes per IP (~5 req/s) still stops scraping and floods.
 export const generalApiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 300,
+  windowMs: 5 * 60 * 1000,
+  max: 1500,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -53,10 +55,12 @@ export const generalApiLimiter = rateLimit({
 });
 
 // Strict Auth Rate Limiter (Prevents password guessing & credential stuffing)
-// 5 attempts per 15 minutes per IP
+// 10 FAILED attempts per 15 minutes per IP. Successful logins are not counted, so a
+// whole hospital shift logging in from one shared Wi-Fi IP is never locked out.
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -83,16 +87,20 @@ export const paymentLimiter = rateLimit({
 // LAYER 3: DEEP PACKET INSPECTION (SQL INJECTION & XSS SHIELD)
 // ============================================================================
 
-// Dangerous SQL and Script signatures
+// Dangerous script / SQL signatures. Defence in depth only: all DB access goes through Prisma's
+// parameterized queries and React escapes output. Patterns are deliberately narrow so normal clinical
+// text ("BP=120/80; review in 2 days", "select a doctor from the list") is never blocked.
+// NOTE: no /g flag — RegExp.test() with /g keeps lastIndex state and gives alternating results.
 const MALICIOUS_PATTERNS = [
-  /(\b(union(\s+all)?\s+select|select\s+.*\s+from|insert\s+into|drop\s+table|delete\s+from|alter\s+table|exec(\s|\+)+(s|x)p_)\b)/i,
-  /(<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>)/gi,
-  /(javascript\s*:\s*)/gi,
-  /(onload\s*=\s*['"]?|onerror\s*=\s*['"]?|onclick\s*=\s*['"]?)/gi,
-  /((\%27)|('))union/i,
-  /((\%3D)|(=))[^\n]*((\%27)|(')|(--)|(\%3B)|(;))/i,
-  /\.\.\/(\.\.\/)*/, // Directory traversal
+  /\bunion(\s+all)?\s+select\b/i,
+  /;\s*(drop|alter|truncate)\s+table\b/i,
+  /<\s*script\b/i,
+  /<\s*\/\s*script\s*>/i,
+  /javascript\s*:/i,
+  /<[^>]+\s(on[a-z]+)\s*=/i, // inline event handlers inside a tag, e.g. <img onerror=...>
+  /<\s*(iframe|object|embed)\b/i,
 ];
+const TRAVERSAL_PATTERN = /\.\.(\/|\\|%2f|%5c)/i;
 
 function containsMaliciousPayload(value: any): boolean {
   if (value === null || value === undefined) return false;
@@ -117,13 +125,18 @@ function containsMaliciousPayload(value: any): boolean {
   return false;
 }
 
+// Signed provider webhooks are verified cryptographically and must not be altered/blocked by the WAF.
+const WAF_EXEMPT = [/^\/api\/v1\/payments\/(dodo|cashfree|razorpay)\/webhook/];
+
 export const wafInspectionMiddleware = (req: Request, res: Response, next: NextFunction) => {
+  if (WAF_EXEMPT.some((re) => re.test(req.path))) return next();
   // Inspect URL, Query Parameters, and Body
   const isMaliciousQuery = containsMaliciousPayload(req.query);
   const isMaliciousParams = containsMaliciousPayload(req.params);
   const isMaliciousBody = containsMaliciousPayload(req.body);
+  const isTraversal = TRAVERSAL_PATTERN.test(req.originalUrl);
 
-  if (isMaliciousQuery || isMaliciousParams || isMaliciousBody) {
+  if (isMaliciousQuery || isMaliciousParams || isMaliciousBody || isTraversal) {
     const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
     console.warn(`🚨 [WAF FIREWALL BLOCKED] Malicious SQLi/XSS signature detected from IP: ${clientIp} on route: ${req.originalUrl}`);
 
@@ -143,30 +156,34 @@ export const wafInspectionMiddleware = (req: Request, res: Response, next: NextF
 const ALLOWED_ORIGINS = [
   'https://queueless-os.vercel.app',
   'https://queueless-96kv.onrender.com',
+  'https://queueless-backend.onrender.com',
   'https://queueless-api-rho.vercel.app',
-  'http://localhost:5173',
-  'http://localhost:3000',
-  'http://localhost:4173',
 ];
+// Vercel preview deployments of this project only (not every *.vercel.app site on the internet).
+const VERCEL_PREVIEW = /^https:\/\/queueless[a-z0-9-]*\.vercel\.app$/i;
+const LOCALHOST = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+export function isAllowedOrigin(origin: string): boolean {
+  const extra = String(process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  if (ALLOWED_ORIGINS.includes(origin) || extra.includes(origin)) return true;
+  if (VERCEL_PREVIEW.test(origin)) return true;
+  if (process.env.NODE_ENV !== 'production' && LOCALHOST.test(origin)) return true;
+  return false;
+}
 
 export const corsPolicy = {
   origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-    // Allow non-browser requests (e.g. mobile apps, webhooks, cURL, server-to-server)
+    // Allow non-browser requests (e.g. webhooks, cURL, server-to-server) — they carry no Origin header
     if (!origin) return callback(null, true);
-
-    const isAllowed = ALLOWED_ORIGINS.some((allowed) => {
-      if (allowed === origin) return true;
-      if (origin.endsWith('.vercel.app')) return true; // Preview branches
-      return false;
-    });
-
-    if (isAllowed) {
-      callback(null, true);
-    } else {
-      callback(null, true); // Permissive fallback with logged origin for maximum compatibility
-    }
+    if (isAllowedOrigin(origin)) return callback(null, true);
+    console.warn(`[CORS] Blocked origin: ${origin}`);
+    return callback(null, false);
   },
-  credentials: true,
+  // Auth uses the Authorization header, not cookies — no need for credentialed CORS.
+  credentials: false,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Clinic-Tenant', 'X-Founder-Key'],
 };

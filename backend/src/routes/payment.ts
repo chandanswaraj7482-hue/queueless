@@ -3,6 +3,39 @@ import crypto from 'crypto';
 import { prisma } from '../prisma';
 import { broadcastQueueUpdate } from '../socket';
 import { generateNextToken } from '../utils/token';
+import { findStaff, requireStaff, denyAuth } from '../auth';
+import { dodoBaseUrl, dodoApiKey, dodoMode, frontendUrl } from '../config';
+
+function cashfreeConfig(clinicSettings: any) {
+  const appId = clinicSettings?.cashfreeAppId || process.env.CASHFREE_APP_ID || '';
+  const secret = clinicSettings?.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || '';
+  const env = process.env.CASHFREE_ENVIRONMENT || 'production';
+  const baseUrl = env === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
+  return { appId, secret, env, baseUrl };
+}
+
+/** Asks Cashfree whether an order is really PAID (never trust the browser for this). */
+async function cashfreeOrderPaid(orderId: string, clinicSettings: any): Promise<{ paid: boolean; amount?: number }> {
+  const cf = cashfreeConfig(clinicSettings);
+  if (!orderId || !cf.appId || !cf.secret) return { paid: false };
+  try {
+    const r = await fetch(`${cf.baseUrl}/${encodeURIComponent(orderId)}`, {
+      headers: { 'x-api-version': '2023-08-01', 'x-client-id': cf.appId, 'x-client-secret': cf.secret },
+    });
+    const order = (await r.json()) as any;
+    return { paid: order?.order_status === 'PAID', amount: Number(order?.order_amount) || undefined };
+  } catch {
+    return { paid: false };
+  }
+}
+
+function razorpaySignatureValid(orderId: string, paymentId: string, signature: string, keySecret: string): boolean {
+  if (!orderId || !paymentId || !signature || !keySecret) return false;
+  const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 export const paymentRouter = Router();
 
@@ -93,7 +126,7 @@ paymentRouter.post('/create-order', async (req, res) => {
     const effectiveDodoKey = clinicSettings.dodoApiKey || process.env.DODO_API_KEY || process.env.DODO_PAYMENTS_API_KEY || '';
     if (activeProvider === 'DODO' && effectiveDodoKey) {
       try {
-        const dodoEnv = clinicSettings.dodoEnvironment || 'production';
+        const dodoEnv = clinicSettings.dodoApiKey ? clinicSettings.dodoEnvironment || 'live_mode' : dodoMode();
         const dodoUrl = dodoEnv === 'test_mode' ? 'https://test.dodopayments.com/checkouts' : 'https://live.dodopayments.com/checkouts';
         const dodoProductId = process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk';
         const amountCents = Math.max(100, Math.round(finalAmount * 100));
@@ -116,7 +149,7 @@ paymentRouter.post('/create-order', async (req, res) => {
                 quantity: 1,
               },
             ],
-            return_url: `https://queueless-os.vercel.app/token/${entry.publicToken}?dodo_order_id=${orderId}&entry_id=${entry.id}`,
+            return_url: `${frontendUrl()}/token/${entry.publicToken}?dodo_order_id=${orderId}&entry_id=${entry.id}`,
             metadata: {
               queueEntryId: entry.id,
               clinicId: entry.clinicId,
@@ -180,7 +213,7 @@ paymentRouter.post('/create-order', async (req, res) => {
 
     // D. CASHFREE (Default / Priority: Hospital's own Cashfree App ID / Secret, fallback to platform demo gateway)
     const cfAppId = clinicSettings.cashfreeAppId || process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = clinicSettings.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_2f2dfec6d9bee0b9de4e2e5c5748224a_3e69c5ff';
+    const cfSecret = clinicSettings.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || '';
     const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
     const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
@@ -203,7 +236,7 @@ paymentRouter.post('/create-order', async (req, res) => {
             customer_name: entry.patient?.name || 'Verified Patient',
           },
           order_meta: {
-            return_url: `https://queueless-os.vercel.app/token/${entry.publicToken}?order_id={order_id}&entry_id=${entry.id}`,
+            return_url: `${frontendUrl()}/token/${entry.publicToken}?order_id={order_id}&entry_id=${entry.id}`,
           },
           order_note: `Queueless OPD Consultation - ${entry.clinic.name} - Entry ${entry.id}`,
         }),
@@ -262,7 +295,7 @@ paymentRouter.post('/create-order', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -281,7 +314,7 @@ paymentRouter.get('/cashfree-verify/:orderId', async (req, res) => {
     } catch (e) {}
 
     const cfAppId = clinicSettings.cashfreeAppId || process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = clinicSettings.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_2f2dfec6d9bee0b9de4e2e5c5748224a_3e69c5ff';
+    const cfSecret = clinicSettings.cashfreeSecretKey || process.env.CASHFREE_SECRET_KEY || '';
     const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
     const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
@@ -377,14 +410,14 @@ paymentRouter.get('/cashfree-verify/:orderId', async (req, res) => {
 
     res.json({ success: false, status: cfOrder?.order_status || 'PENDING', cfOrder });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 2. Verify Online Payment (Cashfree UPI / Cards) -> Records Payment & Issues Official Token
 paymentRouter.post('/verify', async (req, res) => {
   try {
-    const { queueEntryId, providerOrderId, providerPaymentId, provider, amount } = req.body;
+    const { queueEntryId, providerOrderId, providerPaymentId, provider, amount, razorpaySignature } = req.body;
 
     const entry = await prisma.queueEntry.findFirst({
       where: {
@@ -397,16 +430,54 @@ paymentRouter.post('/verify', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
     }
 
+    // A payment is only marked PAID when staff confirm it, or the gateway itself confirms it.
+    const staffConfirmer = findStaff(req, entry.clinicId, ['ADMIN', 'RECEPTION']);
+    let gatewayConfirmed = false;
+    let gatewayAmount: number | undefined;
+    if (!staffConfirmer) {
+      let settings: any = {};
+      try {
+        settings = entry.clinic?.settings ? JSON.parse(entry.clinic.settings) : {};
+      } catch {}
+      const prov = String(provider || '').toUpperCase();
+      if (prov.startsWith('CASHFREE') && providerOrderId) {
+        const r = await cashfreeOrderPaid(String(providerOrderId), settings);
+        gatewayConfirmed = r.paid;
+        gatewayAmount = r.amount;
+      } else if (prov === 'RAZORPAY') {
+        gatewayConfirmed = razorpaySignatureValid(String(providerOrderId || ''), String(providerPaymentId || ''), String(razorpaySignature || ''), settings.razorpayKeySecret || '');
+      }
+      if (!gatewayConfirmed) {
+        return res.status(402).json({
+          success: false,
+          code: 'PAYMENT_NOT_CONFIRMED',
+          error: 'Payment not confirmed by the payment gateway yet. If money was deducted it will update automatically; otherwise please pay at the reception desk.',
+        });
+      }
+    }
+    if (entry.paymentStatus === 'PAID') {
+      return res.json({ success: true, data: { token: entry.token }, token: entry.token, alreadyPaid: true });
+    }
+
     // Generate official token if not yet assigned
     let token = entry.token;
     if (!token || token === 'PENDING') {
       token = await generateNextToken(entry.clinicId);
     }
 
-    const finalAmount = Number(amount) || Number(entry.feeAmount) || 500;
+    // Patients can't choose their own amount; staff may record a different collected amount.
+    const finalAmount = (staffConfirmer && Number(amount)) || gatewayAmount || Number(entry.feeAmount) || 500;
 
-    const paymentRecord = await prisma.payment.create({
-      data: {
+    const paymentRecord = await prisma.payment.upsert({
+      where: { queueEntryId: entry.id },
+      update: {
+        provider: String(provider || 'CASHFREE_UPI'),
+        providerOrderId: providerOrderId || undefined,
+        providerPaymentId: providerPaymentId || undefined,
+        amount: finalAmount,
+        status: 'COMPLETED',
+      },
+      create: {
         clinicId: entry.clinicId,
         queueEntryId: entry.id,
         provider: provider || 'CASHFREE_UPI',
@@ -452,7 +523,7 @@ paymentRouter.post('/verify', async (req, res) => {
 
     res.json({ success: true, data: { ...paymentRecord, token }, token });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -460,6 +531,9 @@ paymentRouter.post('/verify', async (req, res) => {
 paymentRouter.post('/pay-at-clinic', async (req, res) => {
   try {
     const { queueEntryId } = req.body;
+    if (!queueEntryId || typeof queueEntryId !== 'string') {
+      return res.status(400).json({ success: false, error: 'queueEntryId is required' });
+    }
 
     const entry = await prisma.queueEntry.findFirst({
       where: {
@@ -469,6 +543,10 @@ paymentRouter.post('/pay-at-clinic', async (req, res) => {
 
     if (!entry) {
       return res.status(404).json({ success: false, error: 'Queue entry not found' });
+    }
+
+    if (entry.paymentStatus === 'PAID' || entry.paymentStatus === 'FREE_FOLLOW_UP') {
+      return res.json({ success: true, data: entry });
     }
 
     const updated = await prisma.queueEntry.update({
@@ -488,12 +566,12 @@ paymentRouter.post('/pay-at-clinic', async (req, res) => {
 
     res.json({ success: true, data: updated });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 4. Receptionist marks Cash / Desk UPI collected -> Records Payment & Issues official Token!
-paymentRouter.post('/mark-collected-at-desk', async (req, res) => {
+paymentRouter.post('/mark-collected-at-desk', requireStaff(['ADMIN', 'RECEPTION']), async (req, res) => {
   try {
     const { queueEntryId, method } = req.body;
 
@@ -548,12 +626,12 @@ paymentRouter.post('/mark-collected-at-desk', async (req, res) => {
 
     res.json({ success: true, data: updated, token });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 5. Receptionist enters Token ID or Mobile number to collect cash and issue token
-paymentRouter.post('/verify-cash-by-token', async (req, res) => {
+paymentRouter.post('/verify-cash-by-token', requireStaff(['ADMIN', 'RECEPTION']), async (req, res) => {
   try {
     const { clinicId, token: inputIdentifier } = req.body;
     if (!inputIdentifier) {
@@ -649,7 +727,7 @@ paymentRouter.post('/verify-cash-by-token', async (req, res) => {
       token,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[payment.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -657,11 +735,8 @@ paymentRouter.post('/verify-cash-by-token', async (req, res) => {
 // DODO PAYMENTS (MERCHANT OF RECORD FOR USA & 150+ GLOBAL COUNTRIES)
 // Supports Credit/Debit Cards, Apple Pay, Google Pay, Global Currencies (USD/EUR/GBP/etc.)
 // ============================================================================
-const DODO_API_KEY = process.env.DODO_PAYMENTS_API_KEY || '';
-const DODO_ENV = process.env.DODO_PAYMENTS_ENVIRONMENT || 'test_mode';
-const DODO_BASE_URL = DODO_ENV === 'production'
-  ? 'https://api.dodopayments.com'
-  : 'https://test.dodopayments.com';
+const DODO_API_KEY = dodoApiKey();
+const DODO_BASE_URL = dodoBaseUrl();
 
 // 6. Create Dodo Payments Global Checkout Session
 paymentRouter.post('/dodo/create-checkout', async (req, res) => {
@@ -760,7 +835,8 @@ paymentRouter.post('/dodo/create-checkout', async (req, res) => {
       returnUrl: simulatedReturnUrl,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -783,7 +859,7 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
 
     if (apiKey && sessionId) {
       try {
-        const checkRes = await fetch(`https://live.dodopayments.com/checkouts/${sessionId}`, {
+        const checkRes = await fetch(`${dodoBaseUrl()}/checkouts/${sessionId}`, {
           headers: { 'Authorization': `Bearer ${apiKey}` },
         });
         dodoData = (await checkRes.json()) as any;
@@ -794,7 +870,7 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
       } catch (err) {}
     } else if (apiKey && paymentId.startsWith('pay_')) {
       try {
-        const checkRes = await fetch(`https://live.dodopayments.com/payments/${paymentId}`, {
+        const checkRes = await fetch(`${dodoBaseUrl()}/payments/${encodeURIComponent(paymentId)}`, {
           headers: { 'Authorization': `Bearer ${apiKey}` },
         });
         dodoData = (await checkRes.json()) as any;
@@ -812,7 +888,9 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
       });
     }
 
-    const targetEntryId = entryId || paymentRecord?.queueEntryId;
+    // Only trust the entry linked server-side (payment record or Dodo metadata), not a query parameter.
+    const metaEntryId = dodoData?.metadata?.queueEntryId;
+    const targetEntryId = paymentRecord?.queueEntryId || metaEntryId || (entryId && entryId === metaEntryId ? entryId : undefined);
     if (isPaid && targetEntryId) {
       const updatedEntry = await prisma.queueEntry.update({
         where: { id: targetEntryId },
@@ -824,12 +902,11 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
       });
     }
 
-    if (!isPaid && dodoData) {
+    if (!isPaid) {
       return res.json({
         success: false,
         status: dodoData?.payment_status || dodoData?.status || 'PENDING',
         paymentId,
-        dodoData,
       });
     }
 
@@ -841,7 +918,8 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
       dodoData,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -849,6 +927,10 @@ paymentRouter.get('/dodo/verify/:paymentId', async (req, res) => {
 paymentRouter.post('/dodo/webhook', async (req: any, res) => {
   try {
     const webhookSecret = process.env.DODO_WEBHOOK_SECRET || '';
+    if (!webhookSecret && process.env.NODE_ENV === 'production') {
+      console.error('[Dodo Webhook] DODO_WEBHOOK_SECRET is not set — rejecting unsigned webhook.');
+      return res.status(503).json({ success: false, error: 'Webhook secret not configured' });
+    }
     if (webhookSecret) {
       const webhookId = req.header('webhook-id') || '';
       const webhookTimestamp = req.header('webhook-timestamp') || '';
@@ -883,13 +965,37 @@ paymentRouter.post('/dodo/webhook', async (req: any, res) => {
     const event = req.body;
     console.log('[Dodo Webhook Verified]:', event?.type || 'EVENT', event?.data?.id);
 
-    // Handles payment.succeeded or subscription.active
+    // Handles payment.succeeded or subscription.active — ignore failed/cancelled/other events
     const metadata = event?.data?.metadata || {};
-    if (metadata.queueEntryId) {
+    const successEvents = ['payment.succeeded', 'subscription.active', 'subscription.renewed'];
+    if (metadata.queueEntryId && successEvents.includes(String(event?.type || ''))) {
       await prisma.queueEntry.update({
         where: { id: metadata.queueEntryId },
         data: { paymentStatus: 'PAID', status: 'WAITING' },
       });
+    }
+    // SaaS signup: mark the checkout as paid so /clinics/subscribe can create the workspace.
+    if (
+      metadata.source === 'SAAS_SUBSCRIPTION' &&
+      typeof metadata.orderRef === 'string' &&
+      successEvents.includes(String(event?.type || ''))
+    ) {
+      const already = await prisma.auditLog.findFirst({ where: { action: 'SAAS_CHECKOUT_PAID', entityId: metadata.orderRef } });
+      const tenant = await prisma.tenant.findFirst();
+      if (!already && tenant) {
+        await prisma.auditLog.create({
+          data: {
+            tenantId: tenant.id,
+            action: 'SAAS_CHECKOUT_PAID',
+            entityType: 'SaasCheckout',
+            entityId: metadata.orderRef,
+            metadata: JSON.stringify({
+              eventType: event?.type,
+              providerId: event?.data?.subscription_id || event?.data?.payment_id || null,
+            }),
+          },
+        });
+      }
     }
 
     return res.json({ received: true });
@@ -904,7 +1010,7 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
     const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
 
     const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_2f2dfec6d9bee0b9de4e2e5c5748224a_3e69c5ff';
+    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
     const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
     const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
@@ -961,7 +1067,8 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
       details: orderData,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -982,7 +1089,15 @@ paymentRouter.post('/cashfree/webhook', async (req, res) => {
         include: { queueEntry: true },
       });
 
-      if (paymentRecord) {
+      // Don't trust the webhook body: ask Cashfree directly whether this order is paid.
+      let hookSettings: any = {};
+      try {
+        const c = paymentRecord ? await prisma.clinic.findUnique({ where: { id: paymentRecord.clinicId }, select: { settings: true } }) : null;
+        hookSettings = c?.settings ? JSON.parse(c.settings) : {};
+      } catch {}
+      const confirmed = paymentRecord ? (await cashfreeOrderPaid(String(orderId), hookSettings)).paid : false;
+
+      if (paymentRecord && confirmed) {
         await prisma.payment.update({
           where: { id: paymentRecord.id },
           data: {
@@ -1016,7 +1131,7 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
     const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
 
     const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_2f2dfec6d9bee0b9de4e2e5c5748224a_3e69c5ff';
+    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
     const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
     const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
@@ -1073,24 +1188,24 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
       details: orderData,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
 // 9. Razorpay Server-Side Webhook Receiver
-paymentRouter.post('/razorpay/webhook', async (req, res) => {
+paymentRouter.post('/razorpay/webhook', async (req: any, res) => {
   try {
-    const signature = req.headers['x-razorpay-signature'] as string | undefined;
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-
-    if (webhookSecret && signature) {
-      const expected = crypto
-        .createHmac('sha256', webhookSecret)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-      if (expected !== signature) {
-        return res.status(401).json({ success: false, error: 'Invalid Razorpay webhook signature' });
-      }
+    const signature = String(req.headers['x-razorpay-signature'] || '');
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+    if (!webhookSecret || !signature) {
+      return res.status(401).json({ success: false, error: 'Webhook signature required' });
+    }
+    const expected = crypto.createHmac('sha256', webhookSecret).update(req.rawBody || '').digest('hex');
+    const a = Buffer.from(expected);
+    const b = Buffer.from(signature);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ success: false, error: 'Invalid Razorpay webhook signature' });
     }
 
     const event = req.body;
@@ -1144,7 +1259,7 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
     const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
 
     const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_2f2dfec6d9bee0b9de4e2e5c5748224a_3e69c5ff';
+    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
     const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
     const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
@@ -1201,7 +1316,8 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
       details: orderData,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -1222,7 +1338,15 @@ paymentRouter.post('/cashfree/webhook', async (req, res) => {
         include: { queueEntry: true },
       });
 
-      if (paymentRecord) {
+      // Don't trust the webhook body: ask Cashfree directly whether this order is paid.
+      let hookSettings: any = {};
+      try {
+        const c = paymentRecord ? await prisma.clinic.findUnique({ where: { id: paymentRecord.clinicId }, select: { settings: true } }) : null;
+        hookSettings = c?.settings ? JSON.parse(c.settings) : {};
+      } catch {}
+      const confirmed = paymentRecord ? (await cashfreeOrderPaid(String(orderId), hookSettings)).paid : false;
+
+      if (paymentRecord && confirmed) {
         await prisma.payment.update({
           where: { id: paymentRecord.id },
           data: {
@@ -1256,7 +1380,7 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
     const { hospitalName, adminEmail, phone, amount, planId, currency } = req.body;
 
     const cfAppId = process.env.CASHFREE_APP_ID || '133552174c102e641875b3c58081255331';
-    const cfSecret = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_2f2dfec6d9bee0b9de4e2e5c5748224a_3e69c5ff';
+    const cfSecret = process.env.CASHFREE_SECRET_KEY || '';
     const cfEnv = process.env.CASHFREE_ENVIRONMENT || 'production';
     const baseUrl = cfEnv === 'production' ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
@@ -1313,7 +1437,8 @@ paymentRouter.post('/saas/cashfree-create-order', async (req, res) => {
       details: orderData,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });
 
@@ -1345,7 +1470,7 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
     const amountCents = Math.max(100, Math.round((Number(amount) || 49) * 100));
     const returnUrl = customReturnUrl
       ? `${customReturnUrl}${String(customReturnUrl).includes('?') ? '&' : '?'}dodo_order_id=${orderRef}`
-      : `https://queueless-os.vercel.app/signup?dodo_order_id=${orderRef}`;
+      : `${frontendUrl()}/signup?dodo_order_id=${orderRef}`;
 
     // Map SaaS subscription plans to 14-Day Free Trial Recurring Subscription Products
     const upperPlan = String(planId || '').toUpperCase();
@@ -1358,8 +1483,11 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
       'ENTERPRISE_MONTHLY': 'pdt_0NtiZpOOIkuIikuq2mGlM',
       'ENTERPRISE_ANNUAL': 'pdt_0NtiZpOOIkuIikuq2mGlM',
     };
+    // Product IDs differ between Dodo test and live mode: env DODO_PRODUCT_<PLAN>_<CYCLE> wins;
+    // the built-in IDs are live-mode products, so they are only used in live mode.
+    const envProduct = process.env[`DODO_PRODUCT_${upperPlan}_${upperCycle}`];
     const recurringProductId = !customReturnUrl
-      ? RECURRING_PLAN_PRODUCTS[`${upperPlan}_${upperCycle}`]
+      ? envProduct || (dodoMode() === 'live_mode' ? RECURRING_PLAN_PRODUCTS[`${upperPlan}_${upperCycle}`] : undefined)
       : undefined;
 
     const dodoPayload: any = {
@@ -1371,7 +1499,7 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
         ? [{ product_id: recurringProductId, quantity: 1 }]
         : [
             {
-              product_id: process.env.DODO_SAAS_PRODUCT_ID || 'pdt_0Nthmu9Y9ya9hhAj8RxCk',
+              product_id: process.env.DODO_SAAS_PRODUCT_ID || (dodoMode() === 'live_mode' ? 'pdt_0Nthmu9Y9ya9hhAj8RxCk' : ''),
               amount: amountCents,
               quantity: 1,
             },
@@ -1390,7 +1518,7 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
       dodoPayload.billing_currency = finalCurrency;
     }
 
-    const dodoResponse = await fetch('https://live.dodopayments.com/checkouts', {
+    const dodoResponse = await fetch(`${dodoBaseUrl()}/checkouts`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -1403,6 +1531,25 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
     const checkoutUrl = dodoData?.checkout_url || dodoData?.payment_link;
 
     if (dodoResponse.ok && checkoutUrl) {
+      if (!customReturnUrl) {
+        // Remember the checkout so /clinics/subscribe can only provision a workspace for a real, paid one.
+        try {
+          const tenant = await prisma.tenant.findFirst();
+          if (tenant) {
+            await prisma.auditLog.create({
+              data: {
+                tenantId: tenant.id,
+                action: 'SAAS_CHECKOUT_CREATED',
+                entityType: 'SaasCheckout',
+                entityId: orderRef,
+                metadata: JSON.stringify({ planId: upperPlan, billingCycle: upperCycle, sessionId: dodoData?.session_id || null }),
+              },
+            });
+          }
+        } catch (logErr) {
+          console.warn('[payment.ts] checkout log failed', logErr);
+        }
+      }
       return res.json({
         success: true,
         data: {
@@ -1419,6 +1566,7 @@ paymentRouter.post('/saas/dodo-create-order', async (req, res) => {
       details: dodoData,
     });
   } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
+    console.error('[payment.ts]', error);
+    return res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
   }
 });

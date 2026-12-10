@@ -1,10 +1,24 @@
 import { Router, Request, Response } from 'express';
 
+import { prisma } from '../prisma';
+import { requireStaff } from '../auth';
+import { frontendUrl } from '../config';
+
 export const notificationRouter = Router();
+
+/** Escape untrusted text before putting it into email HTML. */
+const esc = (v: unknown): string =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+const EMAIL_RE = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
 
 // Free Email Providers Configuration (Brevo: 300 free/day, Resend: 3,000 free/mo)
 const BREVO_API_KEY = process.env.BREVO_API_KEY || '';
-const RESEND_API_KEY = process.env.RESEND_API_KEY || 're_B5ZnyzJr_H8eeAr7FPNZ5RQCd7rdNJGDc';
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const FROM_EMAIL = process.env.FROM_EMAIL || 'onboarding@resend.dev';
 const FROM_NAME = process.env.FROM_NAME || 'Queueless Healthcare OS';
 
@@ -89,22 +103,29 @@ export async function sendEmailViaFreeProvider({
  */
 notificationRouter.post('/send-token-email', async (req: Request, res: Response) => {
   try {
-    const {
-      email,
-      patientName,
-      token,
-      clinicName,
-      doctorName,
-      roomNumber,
-      publicToken,
-      estimatedWait,
-    } = req.body;
+    const { email, publicToken, estimatedWait: rawWait } = req.body;
 
-    if (!email || !email.includes('@')) {
+    if (!email || typeof email !== 'string' || email.length > 200 || !EMAIL_RE.test(email)) {
       return res.status(400).json({ success: false, error: 'Valid email address is required' });
     }
+    // Content comes from the database, never from the request — this endpoint must not be an open mail relay.
+    const entry = publicToken
+      ? await prisma.queueEntry.findUnique({
+          where: { publicToken: String(publicToken) },
+          include: { patient: true, clinic: true, doctor: true },
+        })
+      : null;
+    if (!entry) {
+      return res.status(404).json({ success: false, error: 'Queue token not found' });
+    }
+    const patientName = esc(entry.patient?.name || 'Patient');
+    const token = esc(entry.token);
+    const clinicName = esc(entry.clinic?.name || 'Clinic');
+    const doctorName = esc(entry.doctor?.displayName || 'Duty Doctor');
+    const roomNumber = esc(entry.doctor?.roomNumber || 'OPD');
+    const estimatedWait = esc(String(rawWait || '').slice(0, 40));
 
-    const liveTrackingUrl = `https://queueless-os.vercel.app/token/${publicToken || token}`;
+    const liveTrackingUrl = `${frontendUrl()}/token/${encodeURIComponent(entry.publicToken)}`;
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -201,11 +222,27 @@ notificationRouter.post('/send-token-email', async (req: Request, res: Response)
 /**
  * 2. Send Digital Prescription (Rx) Email
  */
-notificationRouter.post('/send-rx-email', async (req: Request, res: Response) => {
+notificationRouter.post('/send-rx-email', requireStaff(['DOCTOR', 'ADMIN']), async (req: Request, res: Response) => {
   try {
-    const { email, patientName, doctorName, clinicName, diagnosis, medicines, advice, publicToken } = req.body;
+    const b = req.body || {};
+    const email = b.email;
+    const patientName = esc(b.patientName);
+    const doctorName = esc(b.doctorName);
+    const clinicName = esc(b.clinicName);
+    const diagnosis = esc(b.diagnosis);
+    const advice = esc(b.advice);
+    const publicToken = encodeURIComponent(String(b.publicToken || ''));
+    const medicines = Array.isArray(b.medicines)
+      ? b.medicines.slice(0, 50).map((m: any) => ({
+          medicineName: esc(m?.medicineName),
+          dosage: m?.dosage ? esc(m.dosage) : '',
+          frequency: m?.frequency ? esc(m.frequency) : '',
+          duration: m?.duration ? esc(m.duration) : '',
+          instructions: m?.instructions ? esc(m.instructions) : '',
+        }))
+      : [];
 
-    if (!email || !email.includes('@')) {
+    if (!email || typeof email !== 'string' || !EMAIL_RE.test(email)) {
       return res.status(400).json({ success: false, error: 'Valid email address is required' });
     }
 

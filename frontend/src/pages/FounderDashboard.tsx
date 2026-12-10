@@ -55,6 +55,7 @@ import {
 } from 'lucide-react';
 import { playClinicChime } from '../utils/audio';
 
+import { setFounderToken, getFounderToken, clearFounderToken } from '../utils/auth';
 import { API_BASE_URL } from '../config/api';
 interface ReviewItem {
   id: string;
@@ -416,7 +417,6 @@ export const FounderDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchCoupons();
     fetchOfferBar();
     fetchSiteLinks();
   }, []);
@@ -506,11 +506,16 @@ export const FounderDashboard: React.FC = () => {
         sessionStorage.removeItem('queueless_founder_auth');
         return false;
       }
-      return sessionStorage.getItem('queueless_founder_auth') === 'true';
+      return sessionStorage.getItem('queueless_founder_auth') === 'true' && !!getFounderToken();
     } catch (e) {
       return false;
     }
   });
+
+  // Coupons are founder-only: (re)load them once the founder token exists.
+  useEffect(() => {
+    if (isAuthenticated) fetchCoupons();
+  }, [isAuthenticated]);
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [failedAttempts, setFailedAttempts] = useState<number>(0);
@@ -717,7 +722,7 @@ export const FounderDashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (lockoutSeconds > 0) {
       setAuthError(`🛡️ Security Lockout: Too many failed attempts. Try again in ${lockoutSeconds}s.`);
@@ -725,17 +730,23 @@ export const FounderDashboard: React.FC = () => {
     }
 
     const cleanPwd = passwordInput.trim();
-    const cleanLower = cleanPwd.toLowerCase();
+    let token: string | null = null;
+    let serverError: string | null = null;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/clinics/founder-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: cleanPwd }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body?.success && body.sessionToken) token = body.sessionToken;
+      else serverError = body?.error || null;
+    } catch {
+      serverError = 'Could not reach the Queueless server.';
+    }
 
-    // High-Entropy Hard Enterprise Master Passkey or Founder PIN 7482
-    const isValid =
-      cleanPwd === '7482' ||
-      cleanPwd === 'admin123' ||
-      cleanPwd === 'queueless2026' ||
-      cleanPwd === 'Queueless#Founder2026!' ||
-      cleanPwd === 'Founder#AlphaSecure2026!';
-
-    if (isValid) {
+    if (token) {
+      setFounderToken(token);
       sessionStorage.setItem('queueless_founder_auth', 'true');
       sessionStorage.setItem('queueless_founder_session_time', Date.now().toString());
       localStorage.removeItem('queueless_founder_auth');
@@ -750,12 +761,13 @@ export const FounderDashboard: React.FC = () => {
         setLockoutSeconds(30);
         setAuthError('🛡️ Security Firewall Triggered: 5 failed attempts. Console locked for 30 seconds.');
       } else {
-        setAuthError(`Incorrect Passkey. (${5 - newAttempts} attempts remaining before temporary lockout).`);
+        setAuthError(serverError || `Incorrect Passkey. (${5 - newAttempts} attempts remaining before temporary lockout).`);
       }
     }
   };
 
   const handleLogout = () => {
+    clearFounderToken();
     sessionStorage.removeItem('queueless_founder_auth');
     sessionStorage.removeItem('queueless_founder_session_time');
     localStorage.removeItem('queueless_founder_auth');
@@ -953,19 +965,6 @@ export const FounderDashboard: React.FC = () => {
             <span>🛡️ 7-Layer WAF Active • Anti-Brute-Force & AES-256 Enforced</span>
           </div>
 
-          {/* Master Demo Credentials PDF Download */}
-          <div className="mt-4 pt-3.5 border-t border-slate-800 flex flex-col items-center gap-2">
-            <a
-              href="/QUEUOUS_CREDENTIALS.pdf"
-              download="QUEUOUS_CREDENTIALS.pdf"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold rounded-xl border border-amber-400/30 transition-all active:scale-95 shadow-2xs"
-              title="Download Master Passwords & Access Links PDF"
-            >
-              <FileDown className="w-3.5 h-3.5 text-amber-300" />
-              <span>Download Master Credentials (PDF)</span>
-            </a>
-          </div>
-
           <div className="mt-4 text-[11px] text-slate-400">
             <span>Hospital staff should use their dedicated portal: </span>
             <Link to="/admin/city-health" className="text-sky-400 font-bold hover:underline">
@@ -1115,17 +1114,6 @@ export const FounderDashboard: React.FC = () => {
 
           {/* Quick Launch & Control Bar */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Master Credentials PDF Download */}
-            <a
-              href="/QUEUOUS_CREDENTIALS.pdf"
-              download="QUEUOUS_CREDENTIALS.pdf"
-              className="px-3.5 py-2 bg-amber-400/20 hover:bg-amber-400/30 text-amber-300 rounded-xl text-xs font-black border border-amber-400/40 transition-all flex items-center gap-1.5 backdrop-blur-xs cursor-pointer shadow-xs active:scale-95"
-              title="Download Master Credentials & Access Links PDF"
-            >
-              <FileDown className="w-3.5 h-3.5 text-amber-300" />
-              <span>Credentials (PDF)</span>
-            </a>
-
             <button
               onClick={() => fetchFounderData(false)}
               disabled={loading}

@@ -162,6 +162,16 @@ function getBestNaturalVoice(langPrefix: string = 'en'): SpeechSynthesisVoice | 
       return -1000;
     }
 
+    // Warm, soft-spoken voices read best in a waiting room: prefer natural female voices and
+    // push male / legacy voices down (they stay usable as a fallback).
+    const MALE = ['daniel', 'alex', 'tom', 'aaron', 'arthur', 'rishi', 'oliver', 'gordon', 'reed', 'rocko', 'grandpa',
+      'male', 'david', 'mark', 'guy', 'ryan', 'prabhat', 'madhur', 'hemant', 'ravi', 'thomas', 'jacques', 'jorge', 'diego'];
+    if (MALE.some((m) => name.includes(m))) score -= 450;
+    const WARM_FEMALE = ['ava', 'zoe', 'allison', 'susan', 'samantha', 'aria', 'jenny', 'emma', 'libby', 'sonia', 'natasha',
+      'neerja', 'swara', 'lekha', 'kiyara', 'ananya', 'female', 'moira', 'tessa', 'serena', 'karen', 'nicky'];
+    if (WARM_FEMALE.some((f) => name.includes(f))) score += 150;
+    if (name.includes('premium') || name.includes('(enhanced)') || name.includes('online (natural)')) score += 250;
+
     // Top tier: Google Chrome Neural and Apple Enhanced Studio Voices
     if (name.includes('google us english') || name.includes('google uk english female')) score += 600;
     if (name.includes('google हिन्दी') || name.includes('google hindi')) score += 600;
@@ -221,7 +231,10 @@ function getBestNaturalVoice(langPrefix: string = 'en'): SpeechSynthesisVoice | 
     return score;
   };
 
-  const sorted = [...voices].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+  // Never let a nicer voice of another language read this one: pick among same-language voices.
+  const sameLang = voices.filter((v) => v.lang.toLowerCase().replace('_', '-').startsWith(langPrefix));
+  const pool = sameLang.length > 0 ? sameLang : voices;
+  const sorted = [...pool].sort((a, b) => scoreVoice(b) - scoreVoice(a));
   return sorted[0] || voices[0] || null;
 }
 
@@ -269,6 +282,82 @@ export type SpeechLanguageMode =
   | 'fr'
   | 'de'
   | 'ru';
+
+/** Languages a lobby TV can announce in (English is always spoken first). */
+export const ANNOUNCEMENT_LANGUAGES: { code: SpeechLanguageMode; flag: string; label: string; native: string; subhead: string }[] = [
+  { code: 'hi', flag: '🇮🇳', label: 'English + Hindi', native: 'हिंदी', subhead: 'कृपया अंदर आइए' },
+  { code: 'en', flag: '🌐', label: 'English only', native: 'English', subhead: 'PLEASE COME IN' },
+  { code: 'bn', flag: '🇮🇳', label: 'English + Bengali', native: 'বাংলা', subhead: 'অনুগ্রহ করে আসুন' },
+  { code: 'ta', flag: '🇮🇳', label: 'English + Tamil', native: 'தமிழ்', subhead: 'தயவுசெய்து வாருங்கள்' },
+  { code: 'te', flag: '🇮🇳', label: 'English + Telugu', native: 'తెలుగు', subhead: 'దయచేసి రండి' },
+  { code: 'kn', flag: '🇮🇳', label: 'English + Kannada', native: 'ಕನ್ನಡ', subhead: 'ದಯವಿಟ್ಟು ಬನ್ನಿ' },
+  { code: 'mr', flag: '🇮🇳', label: 'English + Marathi', native: 'मराठी', subhead: 'कृपया आत या' },
+  { code: 'gu', flag: '🇮🇳', label: 'English + Gujarati', native: 'ગુજરાતી', subhead: 'કૃપા કરીને પધારો' },
+  { code: 'pa', flag: '🇮🇳', label: 'English + Punjabi', native: 'ਪੰਜਾਬੀ', subhead: 'ਕਿਰਪਾ ਕਰਕੇ ਆਓ' },
+  { code: 'ml', flag: '🇮🇳', label: 'English + Malayalam', native: 'മലയാളം', subhead: 'ദയവായി വരൂ' },
+  { code: 'es', flag: '🇪🇸', label: 'English + Spanish', native: 'Español', subhead: 'PASE, POR FAVOR' },
+  { code: 'ar', flag: '🇦🇪', label: 'English + Arabic', native: 'العربية', subhead: 'تفضل بالدخول' },
+  { code: 'fr', flag: '🇫🇷', label: 'English + French', native: 'Français', subhead: 'ENTREZ, S’IL VOUS PLAÎT' },
+  { code: 'de', flag: '🇩🇪', label: 'English + German', native: 'Deutsch', subhead: 'BITTE EINTRETEN' },
+  { code: 'ru', flag: '🇷🇺', label: 'English + Russian', native: 'Русский', subhead: 'ПРОХОДИТЕ, ПОЖАЛУЙСТА' },
+];
+
+const SECONDARY_LANG_TAG: Record<SpeechLanguageMode, string> = {
+  en: 'en-US', hi: 'hi-IN', bn: 'bn-IN', ta: 'ta-IN', te: 'te-IN', kn: 'kn-IN', mr: 'mr-IN', gu: 'gu-IN',
+  pa: 'pa-IN', ml: 'ml-IN', es: 'es-ES', ar: 'ar-SA', fr: 'fr-FR', de: 'de-DE', ru: 'ru-RU',
+};
+
+/** True when the device has at least one speech voice for this language. */
+export function voiceAvailableFor(mode: SpeechLanguageMode): boolean {
+  if (mode === 'en') return true;
+  return getAvailableVoices().some((v) => v.lang.toLowerCase().replace('_', '-').startsWith(mode));
+}
+
+/**
+ * The words of one announcement: warm and short (token, where to go, thank you), in English
+ * plus the chosen language. Used for both speech and the captions on screen, so they match.
+ */
+export function buildAnnouncementText(
+  token: string,
+  cabin: string = 'Cabin 1',
+  doctorName?: string,
+  mode: SpeechLanguageMode = 'en'
+): { english: string; secondary: string; secondaryLang: string; displayEnglish: string; displaySecondary: string } {
+  const t = formatTokenForHumanSpeech(token);
+  const shown = (token || '').trim().toUpperCase();
+  const cleanCabin = (cabin || '').replace(/\(.*\)/, '').trim() || 'Cabin 1';
+  const n = (cleanCabin.match(/(\d+)/) || [])[1];
+  const doc = doctorName ? doctorName.replace(/,.*$/, '').trim() : '';
+  const english = `Token number ${t}, please come to ${cleanCabin}.${doc ? ` ${doc} is ready for you.` : ''} Thank you.`;
+  const displayEnglish = `Token ${shown}, please come to ${cleanCabin}.`;
+  // Localised "cabin N"; a cabin without a number keeps its own name.
+  const c = (word: string) => (n ? `${word} ${n}` : cleanCabin);
+  const T: Record<SpeechLanguageMode, (tok: string) => string> = {
+    en: () => '',
+    hi: (k) => `टोकन नंबर ${k}, कृपया ${c('केबिन नंबर')} में आइए। धन्यवाद।`,
+    bn: (k) => `টোকেন নম্বর ${k}, অনুগ্রহ করে ${c('কেবিন নম্বর')}-এ আসুন। ধন্যবাদ।`,
+    ta: (k) => `டோக்கன் எண் ${k}, தயவுசெய்து ${c('கேபின் எண்')}-க்கு வாருங்கள். நன்றி.`,
+    te: (k) => `టోకెన్ నంబర్ ${k}, దయచేసి ${c('క్యాబిన్ నంబర్')}కు రండి. ధన్యవాదాలు.`,
+    kn: (k) => `ಟೋಕನ್ ಸಂಖ್ಯೆ ${k}, ದಯವಿಟ್ಟು ${c('ಕ್ಯಾಬಿನ್ ಸಂಖ್ಯೆ')}ಗೆ ಬನ್ನಿ. ಧನ್ಯವಾದಗಳು.`,
+    mr: (k) => `टोकन क्रमांक ${k}, कृपया ${c('केबिन क्रमांक')} मध्ये या. धन्यवाद.`,
+    gu: (k) => `ટોકન નંબર ${k}, કૃપા કરીને ${c('કેબિન નંબર')}માં પધારો. આભાર.`,
+    pa: (k) => `ਟੋਕਨ ਨੰਬਰ ${k}, ਕਿਰਪਾ ਕਰਕੇ ${c('ਕੈਬਿਨ ਨੰਬਰ')} ਵਿੱਚ ਆਓ। ਧੰਨਵਾਦ।`,
+    ml: (k) => `ടോക്കൺ നമ്പർ ${k}, ദയവായി ${c('ക്യാബിൻ നമ്പർ')}-ലേക്ക് വരൂ. നന്ദി.`,
+    es: (k) => `Turno ${k}, por favor pase a ${c('la cabina')}. Gracias.`,
+    ar: (k) => `الرقم ${k}، تفضل إلى ${c('الغرفة رقم')}. شكراً لك.`,
+    fr: (k) => `Ticket ${k}, veuillez vous rendre en ${c('cabine')}. Merci.`,
+    de: (k) => `Nummer ${k}, bitte kommen Sie in ${c('Kabine')}. Vielen Dank.`,
+    ru: (k) => `Талон ${k}, пожалуйста, пройдите в ${c('кабинет номер')}. Спасибо.`,
+  };
+  const build = T[mode] || T.en;
+  return {
+    english,
+    secondary: build(t),
+    secondaryLang: SECONDARY_LANG_TAG[mode] || 'en-US',
+    displayEnglish,
+    displaySecondary: build(shown),
+  };
+}
 
 /**
  * Plays a realistic, studio broadcast-grade hospital PA announcement.
@@ -322,64 +411,11 @@ export function playClinicVoiceAnnouncement(
     window.speechSynthesis.cancel(); // Cancel any lingering speech
     activeUtterances = [];
 
-    const spokenToken = formatTokenForHumanSpeech(token);
-    const cleanCabin = cabin.replace(/\(.*\)/, '').trim() || 'Cabin 1';
-    const cleanDoctor = doctorName ? `with ${doctorName.replace(/,.*$/, '').trim()}` : '';
-    const langMode = typeof bilingual === 'string' ? bilingual : (bilingual ? 'hi' : 'en');
-
-    const englishText = `Attention please. Token number ${spokenToken}. Please proceed to ${cleanCabin}${cleanDoctor ? `, ${cleanDoctor}` : ''}.`;
-
-    // Secondary translation
-    let secondaryText = '';
-    let secondaryLang = 'hi-IN';
-    const hindiCabin = cleanCabin
-      .replace(/cabin\s*(\d+)/i, 'केबिन नंबर $1')
-      .replace(/room\s*(\d+)/i, 'कमरा नंबर $1')
-      .replace(/consultation\s*room\s*(\d+)/i, 'केबिन $1');
-
-    if (langMode === 'hi') {
-      secondaryText = `कृपया ध्यान दें। टोकन नंबर ${spokenToken}। कृपया ${hindiCabin} में जाएं।`;
-      secondaryLang = 'hi-IN';
-    } else if (langMode === 'bn') {
-      secondaryText = `দয়া করে লক্ষ্য করুন। টোকেন নম্বর ${spokenToken}। অনুগ্রহ করে ${cleanCabin} এ যান।`;
-      secondaryLang = 'bn-IN';
-    } else if (langMode === 'ta') {
-      secondaryText = `தயவுசெய்து கவனிக்கவும். டோக்கன் எண் ${spokenToken}. தயவுசெய்து ${cleanCabin}க்கு செல்லவும்.`;
-      secondaryLang = 'ta-IN';
-    } else if (langMode === 'te') {
-      secondaryText = `దయచేసి వినండి. టੋకెన్ ನಂಬರ್ ${spokenToken}. దయచేసి ${cleanCabin}కు వెళ్లండి.`;
-      secondaryLang = 'te-IN';
-    } else if (langMode === 'kn') {
-      secondaryText = `ದಯವಿಟ್ಟು ಗಮನಿಸಿ. ಟೋಕನ್ ಸಂಖ್ಯೆ ${spokenToken}. ದಯವಿಟ್ಟು ${cleanCabin}ಗೆ ಬನ್ನಿ.`;
-      secondaryLang = 'kn-IN';
-    } else if (langMode === 'mr') {
-      secondaryText = `कृपया लक्ष द्या. टोकन क्रमांक ${spokenToken}. कृपया ${cleanCabin} मध्ये यावे.`;
-      secondaryLang = 'mr-IN';
-    } else if (langMode === 'gu') {
-      secondaryText = `કૃપા કરીને ध्यान આપો. ટોકન નંબર ${spokenToken}. કૃપા કરીને ${cleanCabin}માં પધારો.`;
-      secondaryLang = 'gu-IN';
-    } else if (langMode === 'pa') {
-      secondaryText = `ਕਿਰਪਾ ਕਰਕੇ ਧਿਆਨ ਦਿਓ। ਟੋਕਨ ਨੰਬਰ ${spokenToken}। ਕਿਰਪਾ ਕਰਕੇ ${cleanCabin} ਵਿੱਚ ਆਓ।`;
-      secondaryLang = 'pa-IN';
-    } else if (langMode === 'ml') {
-      secondaryText = `ദയവായി ശ്രദ്ധിക്കുക. ടോക്കൺ നമ്പർ ${spokenToken}. ദയവായി ${cleanCabin}ലേക്ക് പോകുക.`;
-      secondaryLang = 'ml-IN';
-    } else if (langMode === 'es') {
-      secondaryText = `Atención por favor. Turno ${spokenToken}. Por favor pasar al ${cleanCabin}.`;
-      secondaryLang = 'es-ES';
-    } else if (langMode === 'ar') {
-      secondaryText = `يرجى الانتباه. التذكرة رقم ${spokenToken}. يرجى التوجه إلى ${cleanCabin}.`;
-      secondaryLang = 'ar-SA';
-    } else if (langMode === 'fr') {
-      secondaryText = `Votre attention s'il vous plaît. Ticket ${spokenToken}. Veuillez vous présenter au ${cleanCabin}.`;
-      secondaryLang = 'fr-FR';
-    } else if (langMode === 'de') {
-      secondaryText = `Achtung bitte. Nummer ${spokenToken}. Bitte begeben Sie sich in ${cleanCabin}.`;
-      secondaryLang = 'de-DE';
-    } else if (langMode === 'ru') {
-      secondaryText = `Внимание пожалуйста. Талон ${spokenToken}. Пожалуйста пройдите в ${cleanCabin}.`;
-      secondaryLang = 'ru-RU';
-    }
+    const langMode: SpeechLanguageMode = typeof bilingual === 'string' ? bilingual : bilingual ? 'hi' : 'en';
+    const { english: englishText, secondary: builtSecondary, secondaryLang } = buildAnnouncementText(token, cabin, doctorName, langMode);
+    // Only speak the second language if this device has a voice for it; otherwise an English
+    // voice would mangle the script. English is always spoken.
+    const secondaryText = builtSecondary && voiceAvailableFor(langMode) ? builtSecondary : '';
 
     const playRound = (roundNum: number) => {
       // Refresh available voices in case browser populated them asynchronously
@@ -395,9 +431,9 @@ export function playClinicVoiceAnnouncement(
       } else {
         uttEn.lang = navigator.language || 'en-US';
       }
-      uttEn.rate = 0.94;
-      uttEn.pitch = 1.0;
-      uttEn.volume = 1.0;
+      uttEn.rate = 0.9;
+      uttEn.pitch = 1.08;
+      uttEn.volume = 0.95;
 
       activeUtterances.push(uttEn);
 
@@ -414,9 +450,9 @@ export function playClinicVoiceAnnouncement(
           } else {
             uttSec.lang = secondaryLang;
           }
-          uttSec.rate = 0.94;
-          uttSec.pitch = 1.0;
-          uttSec.volume = 1.0;
+          uttSec.rate = 0.88;
+          uttSec.pitch = 1.06;
+          uttSec.volume = 0.95;
 
           activeUtterances.push(uttSec);
 
@@ -435,8 +471,11 @@ export function playClinicVoiceAnnouncement(
           uttSec.onend = finishSec;
           uttSec.onerror = finishSec;
 
-          window.speechSynthesis.resume();
-          window.speechSynthesis.speak(uttSec);
+          // A short breath between the two languages sounds more human.
+          setTimeout(() => {
+            window.speechSynthesis.resume();
+            window.speechSynthesis.speak(uttSec);
+          }, 350);
         } else {
           if (roundNum < repeatTimes) {
             setTimeout(() => {

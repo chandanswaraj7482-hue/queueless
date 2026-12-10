@@ -96,6 +96,20 @@ body {
   color: #f8fafc;
 }
 
+
+/* Touch targets: every footer link gets at least a 24px tap height (WCAG 2.2 target size). */
+footer a {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+/* Tiny indicator dots keep their look but get a 24px tap area (padding outside the painted dot). */
+.tap-dot {
+  box-sizing: content-box;
+  padding: 9px;
+  background-clip: content-box;
+}
+
 /* Custom Sleek Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

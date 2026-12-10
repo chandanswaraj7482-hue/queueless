@@ -1,5 +1,13 @@
 import { Router } from 'express';
 import { prisma } from '../prisma';
+import { findStaff, denyAuth, StaffRole } from '../auth';
+
+const reportGate = (roles: StaffRole[]) => async (req: any, res: any, next: any) => {
+  const c = await prisma.clinic.findFirst({ where: { OR: [{ id: req.params.clinicId }, { slug: req.params.clinicId }] }, select: { id: true } });
+  if (!c) return res.status(404).json({ success: false, error: 'Clinic not found' });
+  if (!findStaff(req, c.id, roles)) return denyAuth(res, (req.principals || []).length ? 403 : 401);
+  next();
+};
 
 export const reportRouter = Router();
 
@@ -37,7 +45,7 @@ async function resolveClinicId(identifier: string): Promise<string> {
 }
 
 // 1. Summary Report (Supports single date or From-To Date Range)
-reportRouter.get('/clinics/:clinicId/summary', async (req, res) => {
+reportRouter.get('/clinics/:clinicId/summary', reportGate(['ADMIN', 'RECEPTION']), async (req, res) => {
   try {
     const { clinicId: rawId } = req.params;
     const clinicId = await resolveClinicId(rawId);
@@ -126,12 +134,12 @@ reportRouter.get('/clinics/:clinicId/summary', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[reports.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 2. Full Business Financial Ledger (Supports single date or From-To Date Range)
-reportRouter.get('/clinics/:clinicId/financial-ledger', async (req, res) => {
+reportRouter.get('/clinics/:clinicId/financial-ledger', reportGate(['ADMIN', 'RECEPTION']), async (req, res) => {
   try {
     const { clinicId: rawId } = req.params;
     const clinicId = await resolveClinicId(rawId);
@@ -212,12 +220,12 @@ reportRouter.get('/clinics/:clinicId/financial-ledger', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[reports.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 3. Executive Analytics & Hospital Intelligence Command Center
-reportRouter.get('/clinics/:clinicId/executive-analytics', async (req, res) => {
+reportRouter.get('/clinics/:clinicId/executive-analytics', reportGate(['ADMIN']), async (req, res) => {
   try {
     const { clinicId: rawId } = req.params;
     const clinicId = await resolveClinicId(rawId);
@@ -337,6 +345,6 @@ reportRouter.get('/clinics/:clinicId/executive-analytics', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[reports.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });

@@ -2,7 +2,8 @@ import express from 'express';
 import http from 'http';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { initSocket } from './socket';
+import { initSocket, socketRelayHandler, flushSocketRelays } from './socket';
+import { attachPrincipals, credentialResponseFilter } from './auth';
 import {
   securityHeadersMiddleware,
   generalApiLimiter,
@@ -46,6 +47,33 @@ app.use(express.json({
     req.rawBody = buf.toString('utf8');
   },
 }));
+// Malformed JSON → clean 400 instead of an HTML stack trace
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ success: false, error: 'Invalid JSON body' });
+  if (err?.type === 'entity.too.large') return res.status(413).json({ success: false, error: 'Request body too large' });
+  return next(err);
+});
+
+// Real-time bridge (Vercel -> Render). Signed with SOCKET_RELAY_SECRET; mounted before the WAF so
+// clinical text inside an event can't be mistaken for an attack.
+app.post('/internal/socket-relay', socketRelayHandler);
+
+// On Vercel, hold the response until queued socket relays have left (max 1.5 s), because the
+// function can be frozen as soon as the response is sent.
+if (process.env.VERCEL === '1') {
+  app.use((_req, res, next) => {
+    const origEnd = res.end.bind(res) as any;
+    (res as any).end = (...args: any[]) => {
+      flushSocketRelays(1500).finally(() => origEnd(...args));
+      return res;
+    };
+    next();
+  });
+}
+
+// Decode staff / founder / patient session tokens (Authorization: Bearer ...)
+app.use(attachPrincipals);
+app.use(credentialResponseFilter);
 
 // Layer 4: Deep WAF Inspection on all incoming HTTP requests
 app.use(wafInspectionMiddleware);
@@ -58,6 +86,14 @@ app.use('/api/v1/clinics/login', authLimiter);
 app.use('/api/v1/clinics/auth/verify', authLimiter);
 app.use('/api/v1/patient/login', authLimiter);
 app.use('/api/v1/patient/set-pin', authLimiter);
+app.use('/api/v1/patient/set-password', authLimiter);
+app.use('/api/v1/patient/google-login', authLimiter);
+app.use('/api/v1/clinics/google-login', authLimiter);
+app.use('/api/v1/clinics/founder-login', authLimiter);
+app.use('/api/v1/clinics/coupons/validate', authLimiter);
+app.use('/api/v1/queue/track-verify', authLimiter);
+app.use('/api/v1/notifications/send-token-email', paymentLimiter);
+app.use('/api/v1/clinics/subscribe', paymentLimiter);
 app.use('/api/v1/payments/create-order', paymentLimiter);
 
 // Routes
@@ -87,15 +123,17 @@ app.all(['/health', '/healthz'], (req, res) => {
   res.status(200).json({
     status: 'healthy',
     product: 'Queueless Clinic Queue System',
-    firewall: {
-      active: true,
-      waf: 'ENABLED',
-      rateLimiter: 'ENABLED',
-      hsts: '31536000s (1 Year Preloaded)',
-      encryption: 'TLS 1.3 / AES-256',
-    },
     timestamp: new Date().toISOString(),
   });
+});
+
+// Unknown API routes → JSON 404
+app.use('/api', (_req, res) => res.status(404).json({ success: false, error: 'Not found' }));
+
+// Last-resort error handler: never leak stack traces to clients
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('[unhandled]', err);
+  res.status(500).json({ success: false, error: 'Internal server error' });
 });
 
 const PORT = Number(process.env.PORT) || 5001;

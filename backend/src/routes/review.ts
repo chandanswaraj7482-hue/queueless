@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../prisma';
+import { requireFounder } from '../auth';
 
 export const reviewRouter = Router();
 
@@ -12,10 +13,10 @@ reviewRouter.post('/', async (req, res) => {
       data: {
         clinicId: clinicId || null,
         queueEntryId: queueEntryId || null,
-        patientName: patientName || 'Anonymous Patient',
-        rating: typeof rating === 'number' ? Math.max(1, Math.min(5, rating)) : 5,
-        feedbackTags: Array.isArray(feedbackTags) ? JSON.stringify(feedbackTags) : null,
-        comment: comment ? String(comment).trim() : null,
+        patientName: patientName ? String(patientName).trim().slice(0, 80) : 'Anonymous Patient',
+        rating: typeof rating === 'number' ? Math.max(1, Math.min(5, Math.round(rating))) : 5,
+        feedbackTags: Array.isArray(feedbackTags) ? JSON.stringify(feedbackTags.slice(0, 10).map((t: any) => String(t).slice(0, 60))) : null,
+        comment: comment ? String(comment).trim().slice(0, 1000) : null,
       },
     });
 
@@ -25,12 +26,12 @@ reviewRouter.post('/', async (req, res) => {
       data: review,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[review.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 2. Founder & Platform HQ Overview (Dedicated for Founder Dashboard)
-reviewRouter.get('/founder-overview', async (req, res) => {
+reviewRouter.get('/founder-overview', requireFounder, async (req, res) => {
   try {
     // 1. Fetch all reviews
     const reviews = await prisma.queuelessReview.findMany({
@@ -247,7 +248,7 @@ reviewRouter.get('/founder-overview', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[review.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
@@ -278,12 +279,12 @@ reviewRouter.get('/', async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[review.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 
 // 4. Delete / Moderate Review (Founder Exclusive)
-reviewRouter.delete('/:id', async (req, res) => {
+reviewRouter.delete('/:id', requireFounder, async (req, res) => {
   try {
     const { id } = req.params;
     await prisma.queuelessReview.delete({
@@ -291,7 +292,7 @@ reviewRouter.delete('/:id', async (req, res) => {
     });
     res.json({ success: true, message: 'Review removed by founder.' });
   } catch (error) {
-    res.status(500).json({ success: false, error: (error as Error).message });
+    (console.error('[review.ts]', error), res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' }));
   }
 });
 

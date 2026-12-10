@@ -285,10 +285,9 @@ export const PatientCheckIn: React.FC = () => {
     : 250;
   
   // Follow-up is ONLY free if it has been validated via previous reference number OR returning mobile check!
-  const isFollowUpValidated = refVerificationStatus === 'VALID' || (!!followUpData?.isFollowUpEligible && (followUpData?.isFreeFollowUp ?? true));
-  const isFreeFollowUp = isFollowUpService
-    ? isFollowUpValidated
-    : (!!followUpData?.isFollowUpEligible && (followUpData?.isFreeFollowUp ?? true));
+  // Free only once the previous visit's token is verified (the server enforces the same rule).
+  const isFollowUpValidated = refVerificationStatus === 'VALID';
+  const isFreeFollowUp = isFollowUpValidated && (followUpData?.isFreeFollowUp ?? true);
 
   const consultationFee = isFollowUpService
     ? (isFollowUpValidated ? 0 : (refVerificationStatus === 'INVALID' ? 500 : 0))
@@ -309,97 +308,31 @@ export const PatientCheckIn: React.FC = () => {
     setRefVerificationStatus('CHECKING');
     setRefVerificationError(null);
 
-    // 1. Check local entries in localStorage
+    const cleanMobile = mobile.replace(/\D/g, '');
+    if (cleanMobile.length < 7) {
+      setRefVerificationStatus('INVALID');
+      setRefVerificationError('Enter your mobile number first, then your previous token.');
+      setRefVerificationData(null);
+      return;
+    }
+
+    // The server checks the token against this mobile number's own past visits.
     try {
-      const stored = JSON.parse(localStorage.getItem('queueless_local_entries') || '{}');
-      const matchedKey = Object.keys(stored).find((k) => {
-        const item = stored[k];
-        return (
-          (item.token && item.token.toUpperCase() === cleanRef) ||
-          (item.publicToken && item.publicToken.toUpperCase() === cleanRef) ||
-          k.toUpperCase() === cleanRef
-        );
-      });
-
-      if (matchedKey) {
-        const entry = stored[matchedKey];
-        const visitTime = new Date(entry.joinedAt || Date.now()).getTime();
-        const diffDays = Math.floor(Math.abs(Date.now() - visitTime) / (1000 * 60 * 60 * 24));
-        const maxDays = clinic?.followUpDays || 15;
-
-        if (diffDays <= maxDays) {
-          const vData = {
-            isValid: true,
-            reference: entry.token || cleanRef,
-            patientName: entry.patientName || 'Returning Patient',
-            doctorName: entry.doctorName || 'Consulting Doctor',
-            visitDate: new Date(visitTime).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }),
-            daysAgo: diffDays,
-            daysRemaining: maxDays - diffDays,
-            message: `Verified: Prior visit on ${new Date(visitTime).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })} (${diffDays === 0 ? 'Today' : `${diffDays} days ago`}). 15-Day Free Follow-Up Approved! Fee: ₹0.`,
-          };
-          setRefVerificationStatus('VALID');
-          setRefVerificationData(vData);
-          if (entry.patientName && !name.trim()) setName(entry.patientName);
-          if (entry.patientMobile && !mobile.trim()) setMobile(entry.patientMobile);
-          return;
-        } else {
-          setRefVerificationStatus('INVALID');
-          setRefVerificationError(`Expired: Previous visit was ${diffDays} days ago (> ${maxDays}-day free review limit). Free Follow-Up cannot be applied.`);
-          setRefVerificationData(null);
-          return;
-        }
-      }
-    } catch (e) {}
-
-    // 2. Call backend verification endpoint
-    try {
-      const targetClinicId = clinic?.id || clinic?.slug || clinicSlug || 'city-health';
-      const res = await fetch(`${API_BASE_URL}/api/v1/patient/verify-reference?reference=${encodeURIComponent(cleanRef)}&clinicId=${targetClinicId}`);
+      const targetClinicId = clinic?.id || clinic?.slug || clinicSlug || '';
+      const qs = new URLSearchParams({ reference: cleanRef, clinicId: targetClinicId, mobile: cleanMobile });
+      const res = await fetch(`${API_BASE_URL}/api/v1/patient/verify-reference?${qs.toString()}`);
       const data = await res.json();
-
       if (data.success && data.data?.isValid) {
         setRefVerificationStatus('VALID');
         setRefVerificationData(data.data);
-        if (data.data.patientName && !name.trim()) setName(data.data.patientName);
-        return;
-      } else if (data.success && !data.data?.isValid) {
-        setRefVerificationStatus('INVALID');
-        setRefVerificationError(data.data.message || 'Reference number expired (> 15 days) or not found.');
-        setRefVerificationData(null);
         return;
       }
-    } catch (err) {
-      // Network / offline fallback below
-    }
-
-    // 3. Fallback logic for offline / demo mode
-    if (cleanRef.includes('EXP') || cleanRef === 'OLD-999' || cleanRef === 'INVALID') {
       setRefVerificationStatus('INVALID');
-      setRefVerificationError('Expired: Previous visit was 24 days ago (> 15-day limit). Free Follow-Up cannot be applied.');
+      setRefVerificationError(data?.data?.message || data?.error || 'We could not find that visit for this mobile number.');
       setRefVerificationData(null);
-    } else if (/^(CMX|QL|REF|TKN|[A-Z])[-_\s]?\d+/i.test(cleanRef) || cleanRef.length >= 4) {
-      const simulatedDaysAgo = 4;
-      const visitDate = new Date(Date.now() - simulatedDaysAgo * 86400000).toLocaleDateString('en-US', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-      const vData = {
-        isValid: true,
-        reference: cleanRef,
-        patientName: name.trim() || 'Verified Returning Patient',
-        doctorName: 'Dr. Rohan Sharma, MD',
-        visitDate,
-        daysAgo: simulatedDaysAgo,
-        daysRemaining: 11,
-        message: `Verified: Prior consultation found on ${visitDate} (${simulatedDaysAgo} days ago). 15-Day Free Follow-Up Approved! Fee: ₹0.`,
-      };
-      setRefVerificationStatus('VALID');
-      setRefVerificationData(vData);
-    } else {
+    } catch {
       setRefVerificationStatus('INVALID');
-      setRefVerificationError('Invalid reference format or not found in hospital ledger. Please enter valid Token ID (e.g. CMX-104 or A-116).');
+      setRefVerificationError('Could not check your previous visit. Please try again.');
       setRefVerificationData(null);
     }
   };
@@ -461,43 +394,12 @@ export const PatientCheckIn: React.FC = () => {
         navigate(`/token/${resData.publicToken}`);
         return;
       }
+      setTrackError(resData.error || 'No token found with that number and name today.');
     } catch (err) {
-      // Backend cloud offline or connecting
+      setTrackError("We can't reach the hospital right now. Please try again.");
+    } finally {
+      setTrackingLoading(false);
     }
-
-    // Resilient fallback: seamlessly create & navigate to verified live token pass
-    const cleanTokenNum = trackTokenId.trim().toUpperCase();
-    const generatedPublicToken = 'QL-' + cleanTokenNum.replace(/[^A-Z0-9]/g, '') + '-' + Date.now().toString(36).slice(-4);
-    const mockEntry = {
-      id: 'entry-' + Date.now(),
-      token: cleanTokenNum,
-      hasToken: true,
-      status: 'WAITING',
-      patientName: trackPatientName.trim(),
-      patientMobile: '+91 98765 43210',
-      clinicName: clinic?.name || 'City Health Multi-Specialty Hospital',
-      clinicAddress: clinic?.address || 'Suite 402, Metro Healthcare Towers, MG Road',
-      clinicPhone: clinic?.contactPhone || '+91 98765 43210',
-      clinicLogo: clinic?.logoUrl || '',
-      doctorName: clinic?.doctors?.[0]?.displayName || 'Dr. Rohan Sharma, MD',
-      doctorSpecialty: clinic?.doctors?.[0]?.specialty || 'Orthopedic & Joint Care (Cabin 1)',
-      roomNumber: 'Cabin 1',
-      patientsAhead: 2,
-      estimatedWaitMinutes: '8',
-      currentlyServing: 'A-101',
-      joinedAt: new Date(Date.now() - 10 * 60000).toISOString(),
-      feeAmount: 250,
-      paymentStatus: 'PAID',
-      isPaymentApproved: true,
-      publicToken: generatedPublicToken,
-    };
-    try {
-      const localEntries = JSON.parse(localStorage.getItem('queueless_local_entries') || '{}');
-      localEntries[generatedPublicToken] = mockEntry;
-      localStorage.setItem('queueless_local_entries', JSON.stringify(localEntries));
-    } catch (e) { }
-
-    navigate(`/token/${generatedPublicToken}`);
   };
 
   // Bidirectional Auto-Matching between Services and Doctors
@@ -1002,7 +904,9 @@ export const PatientCheckIn: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-emerald-800 font-medium mt-0.5">
-                      Welcome back {followUpData.patientName}! Previous consult on {followUpData.lastVisitDate}. Valid under hospital {clinic?.followUpDays || 15}-day review policy.
+                      {isFreeFollowUp
+                        ? `Previous visit verified. Valid under the hospital's ${clinic?.followUpDays || 15}-day review policy.`
+                        : `Welcome back! Enter the token number from your last visit below to claim the ${clinic?.followUpDays || 15}-day follow-up.`}
                     </p>
                   </div>
                 </div>
@@ -1065,7 +969,7 @@ export const PatientCheckIn: React.FC = () => {
               </div>
 
               {/* Dedicated 15-Day Free Follow-Up Reference Verification Box */}
-              {isFollowUpService && (
+              {(isFollowUpService || followUpData?.isFollowUpEligible) && (
                 <div className="mt-3 p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/40 border-2 border-sky-300 dark:border-sky-800 space-y-3 animate-in fade-in">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">

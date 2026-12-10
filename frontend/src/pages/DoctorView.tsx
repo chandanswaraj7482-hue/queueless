@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
-import { socket, broadcastLocalSync, clinicalSyncChannel } from '../utils/socket';
+import { socket, broadcastLocalSync, clinicalSyncChannel, startLivePolling } from '../utils/socket';
 import {
   Stethoscope,
   CheckCircle,
@@ -364,29 +364,6 @@ export const DoctorView: React.FC = () => {
     setLoggingIn(true);
     setLoginError(null);
 
-    const checkLocalCustomDoctorPin = () => {
-      try {
-        const storedHospitals = JSON.parse(localStorage.getItem('queueless_registered_hospitals') || '{}');
-        const currentHosp = (slug && storedHospitals[slug]) || Object.values(storedHospitals).find((h: any) => h.id === clinicId || h.slug === slug);
-        if (
-          pinOrPwd.trim() === '1234' ||
-          pinOrPwd.trim() === 'admin123' ||
-          (currentHosp && (pinOrPwd.trim() === currentHosp.doctorPin || pinOrPwd.trim() === currentHosp.adminPassword))
-        ) {
-          setAuthSession('DOCTOR', {
-            clinicId: currentHosp?.id || clinicId || 'city-health',
-            doctorId: docId,
-            doctorName: currentDoc?.displayName || 'Dr. On Duty',
-          });
-          setSelectedDoctorId(docId);
-          setIsAuthenticated(true);
-          setDoctorPasswordInput('');
-          return true;
-        }
-      } catch (e) {}
-      return false;
-    };
-
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/clinics/auth/verify`, {
         method: 'POST',
@@ -399,21 +376,20 @@ export const DoctorView: React.FC = () => {
         }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (data.success && data.sessionToken) {
         setAuthSession('DOCTOR', {
           clinicId: data.clinicId,
           doctorId: data.doctorId,
           doctorName: data.name,
+          token: data.sessionToken,
         });
         setSelectedDoctorId(data.doctorId);
         setIsAuthenticated(true);
         setDoctorPasswordInput('');
       } else {
-        if (checkLocalCustomDoctorPin()) return;
         setLoginError(data.error || 'Incorrect PIN or password.');
       }
     } catch (err) {
-      if (checkLocalCustomDoctorPin()) return;
       setLoginError('Could not verify credentials with clinic server.');
     } finally {
       setLoggingIn(false);
@@ -844,7 +820,8 @@ export const DoctorView: React.FC = () => {
 
   // Fetch queue for this doctor
   const fetchDoctorQueue = () => {
-    if (!selectedDoctorId) return;
+    // Wait until the real clinic has loaded (the initial id is only a placeholder).
+    if (!selectedDoctorId || clinicId === '85234de5-9582-4220-a9c7-e862fa7e742d') return;
     fetch(`${API_BASE_URL}/api/v1/queue/clinics/${clinicId}/today?doctorId=${selectedDoctorId}`)
       .then((res) => res.json())
       .then((data) => {
@@ -878,7 +855,7 @@ export const DoctorView: React.FC = () => {
     }
 
     // Resilient Real-Time Fallback Polling (Every 3 seconds)
-    const interval = setInterval(fetchDoctorQueue, 3000);
+    const interval = startLivePolling(fetchDoctorQueue);
 
     return () => {
       socket.off('queue_updated');
@@ -1467,8 +1444,8 @@ export const DoctorView: React.FC = () => {
             <span>Switch</span>
           </button>
 
-          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-700">
-            <label className="text-xs font-bold text-slate-600 dark:text-slate-300 pl-2">Cabin:</label>
+          <div className="flex items-center gap-2 min-w-0 max-w-full bg-slate-50 dark:bg-slate-800 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <label className="text-xs font-bold text-slate-600 dark:text-slate-300 pl-2 shrink-0">Cabin:</label>
             <select
               value={selectedDoctorId}
               onChange={(e) => {
@@ -1482,7 +1459,7 @@ export const DoctorView: React.FC = () => {
                   navigate(`/doctor/${activeSlug}/${cabinSlug}`, { replace: true });
                 }
               }}
-              className="px-3 py-1 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-500 bg-white dark:bg-slate-900 text-slate-900 dark:text-white cursor-pointer"
+              className="min-w-0 max-w-full truncate px-3 py-1 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-500 bg-white dark:bg-slate-900 text-slate-900 dark:text-white cursor-pointer"
             >
               {doctors.map((d) => (
                 <option key={d.id} value={d.id} className="dark:bg-slate-900 dark:text-white">

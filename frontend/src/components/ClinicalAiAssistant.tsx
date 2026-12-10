@@ -31,7 +31,7 @@ const PRESET_FAQS = [
     question: 'How does the 20-second QR check-in work?',
     answer:
       'Patients scan the vector QR pass at your entrance or reception with their smartphone camera. A live mobile token pass opens instantly in their browser with zero app download, displaying their live queue position, estimated wait time, and exact cabin directions.',
-    links: [{ label: 'Try Live Simulator', url: '/#interactive-demo' }],
+    links: [{ label: 'Try Live Simulator', url: '/#how-it-works-demo' }],
   },
   {
     chip: '🏥 15-Day Free Follow-Up',
@@ -129,7 +129,7 @@ export const ClinicalAiAssistant: React.FC = () => {
         replyText =
           'You can experience our live OPD simulator right on this page, or book a personalized 15-minute clinical walkthrough with our deployment team!';
         replyLinks = [
-          { label: 'Try Live Simulator', url: '/#interactive-demo' },
+          { label: 'Try Live Simulator', url: '/#how-it-works-demo' },
           { label: 'Instant Onboarding', url: '/signup' },
         ];
       } else {

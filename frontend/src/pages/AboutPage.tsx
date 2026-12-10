@@ -232,7 +232,7 @@ export const AboutPage: React.FC = () => {
                       03
                     </div>
                     <div>
-                      <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">Sub-Second WebSocket Synchronization</h4>
+                      <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">Live WebSocket Synchronization</h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         When a doctor clicks "Call Next", the patient's smartphone vibrates, the hallway TV chimes in regional audio, and the reception dashboard updates instantly in under 300ms.
                       </p>
@@ -322,7 +322,7 @@ export const AboutPage: React.FC = () => {
                   <Zap className="w-6 h-6 stroke-[2.2]" />
                 </div>
                 <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                  03. Sub-Second WebSocket Mesh
+                  03. Live WebSocket Mesh
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-normal">
                   Powered by an event-driven distributed WebSocket mesh with automatic reconnect resilience. State transitions replicate across reception, doctor consoles, and patient phones in under 300 milliseconds.

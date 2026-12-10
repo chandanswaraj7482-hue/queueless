@@ -2148,7 +2148,7 @@ export const FounderDashboard: React.FC = () => {
 
               <div className="flex items-center gap-2 text-xs font-mono text-slate-600 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                <span>Sync Latency: 0.2s</span>
+                <span>Sync: live</span>
               </div>
             </div>
 

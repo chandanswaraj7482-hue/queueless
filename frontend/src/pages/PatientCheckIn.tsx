@@ -68,43 +68,19 @@ const COMMON_SYMPTOMS = [
   { label: '🤢 Nausea & Vomiting', text: 'Nausea, vomiting & weakness' },
 ];
 
+// Placeholder shown only until the hospital's real details load. No invented doctors, fees,
+// address or phone number: a patient must never see (or check in to) made-up data.
 const DEFAULT_CLINIC_DATA: ClinicData = {
-  id: 'city-health',
-  name: 'City Health Multi-Specialty Hospital',
-  slug: 'city-health',
-  address: 'Suite 402, Metro Healthcare Towers, MG Road',
+  id: '',
+  name: 'Hospital OPD',
+  slug: '',
+  address: '',
   logoUrl: '',
-  openingHours: '08:30 AM - 08:30 PM',
-  contactPhone: '+91 98765 43210',
+  openingHours: '',
+  contactPhone: '',
   followUpDays: 15,
-  doctors: [
-    {
-      id: 'doc-1',
-      displayName: 'Dr. Rohan Sharma, MD',
-      specialty: 'General Medicine (Cabin 1)',
-      roomNumber: 'Cabin 1',
-      waitingCount: 0,
-      currentlyServing: undefined,
-      estimatedWaitMinutes: 0,
-      isAvailableNow: true,
-    },
-    {
-      id: 'doc-2',
-      displayName: 'Dr. Priya Patel, DNB',
-      specialty: 'Pediatrics (Cabin 2)',
-      roomNumber: 'Cabin 2',
-      waitingCount: 0,
-      currentlyServing: undefined,
-      estimatedWaitMinutes: 0,
-      isAvailableNow: true,
-    },
-  ],
-  services: [
-    { id: 'srv-1', name: 'General Consultation OPD', fee: 500, durationMinutes: 15, active: true },
-    { id: 'srv-2', name: 'Pediatric Care & Vaccination', fee: 650, durationMinutes: 20, active: true },
-    { id: 'srv-3', name: 'Specialist Consultation OPD', fee: 800, durationMinutes: 20, active: true },
-    { id: 'srv-4', name: '15-Day Free Follow-Up Review', fee: 0, durationMinutes: 10, active: true },
-  ],
+  doctors: [],
+  services: [],
 };
 
 export const PatientCheckIn: React.FC = () => {
@@ -245,10 +221,12 @@ export const PatientCheckIn: React.FC = () => {
           if (data.data.doctors?.length > 0) setDoctorId(data.data.doctors[0].id);
           const activeServices = data.data.services?.filter((s: any) => s.active !== false) || [];
           if (activeServices.length > 0) setServiceId(activeServices[0].id);
+        } else {
+          setError(data.error || "We couldn't find this hospital. Please scan the QR at the entrance again.");
         }
       })
       .catch(() => {
-        // Keep current clinic state intact without error
+        setError("We can't reach the hospital right now. Check your internet and refresh to check in.");
       })
       .finally(() => setLoading(false));
   }, [clinicSlug]);
@@ -498,7 +476,7 @@ export const PatientCheckIn: React.FC = () => {
     const cleanMobile = mobile.replace(/\D/g, '');
 
     try {
-      const targetClinicId = clinic?.id || clinic?.slug || clinicSlug || 'caremax-opd';
+      const targetClinicId = clinic?.id || clinic?.slug || clinicSlug;
       const effectivePassword = vaultPasswordInput?.trim() || (createVaultAccount && vaultPin.trim() ? vaultPin.trim() : undefined);
       const res = await fetch(`${API_BASE_URL}/api/v1/queue/public/clinics/${targetClinicId}/check-ins`, {
         method: 'POST',
@@ -540,65 +518,9 @@ export const PatientCheckIn: React.FC = () => {
         setError(data.error || 'Registration failed');
       }
     } catch (err) {
-      // Offline / Cloud fallback: generate working live token pass seamlessly
-      const tokenLetter = doctorId === 'doc-2' ? 'B' : doctorId === 'doc-3' ? 'C' : doctorId === 'doc-4' ? 'D' : 'A';
-      const generatedTokenNum = `${tokenLetter}-${Math.floor(100 + Math.random() * 899)}`;
-      const generatedPublicToken = `QL-${Math.floor(10000 + Math.random() * 89999)}`;
-      const selectedDoc = clinic?.doctors?.find((d) => d.id === doctorId) || DEFAULT_CLINIC_DATA.doctors[0];
-
-      const fallbackEntry = {
-        id: 'entry_' + Date.now(),
-        queueEntryId: 'entry_' + Date.now(),
-        token: generatedTokenNum,
-        publicToken: generatedPublicToken,
-        feeAmount: consultationFee,
-        isFollowUp: isFreeFollowUp,
-        previousReferenceNumber: previousRefNumber.trim() || undefined,
-        followUpNote: refVerificationData?.message || undefined,
-        patientName: name.trim(),
-        patientMobile: cleanMobile,
-        patientAge: age ? parseInt(age) : 32,
-        patientGender: gender,
-        patientBloodGroup: bloodGroup,
-        visitReason: visitReason.trim() || 'General OPD Consultation',
-        doctorName: selectedDoc.displayName,
-        doctorSpecialty: selectedDoc.specialty,
-        roomNumber: selectedDoc.roomNumber,
-        clinicName: clinic?.name || DEFAULT_CLINIC_DATA.name,
-        clinicAddress: clinic?.address || DEFAULT_CLINIC_DATA.address,
-        clinicPhone: clinic?.contactPhone || DEFAULT_CLINIC_DATA.contactPhone,
-        clinicLogo: clinic?.logoUrl || '',
-        status: 'WAITING',
-        patientsAhead: selectedDoc.waitingCount || 2,
-        estimatedWaitMinutes: String(selectedDoc.estimatedWaitMinutes || 6),
-        currentlyServing: selectedDoc.currentlyServing || 'A-101',
-        joinedAt: new Date().toISOString(),
-        paymentStatus: consultationFee === 0 ? 'FREE_FOLLOW_UP' : 'PENDING',
-      };
-
-      try {
-        const stored = JSON.parse(localStorage.getItem('queueless_local_entries') || '{}');
-        stored[generatedPublicToken] = fallbackEntry;
-        localStorage.setItem('queueless_local_entries', JSON.stringify(stored));
-        broadcastLocalSync('queue_updated', { action: 'NEW_CHECKIN', entry: fallbackEntry });
-      } catch (e) { }
-
-      if (consultationFee === 0) {
-        // Free follow-up: skip payment step completely!
-        navigate(`/token/${generatedPublicToken}`);
-        return;
-      }
-
-      setCreatedEntry({
-        queueEntryId: fallbackEntry.queueEntryId,
-        token: fallbackEntry.token,
-        publicToken: fallbackEntry.publicToken,
-        feeAmount: consultationFee,
-        patientName: fallbackEntry.patientName,
-        patientMobile: fallbackEntry.patientMobile,
-      });
-      setStep('PAYMENT');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      // Never invent a token offline: the patient would believe they are in the queue when the
+      // hospital has no record of them.
+      setError("We couldn't reach the hospital, so you're not in the queue yet. Check your internet and tap again.");
     } finally {
       setSubmitting(false);
     }
@@ -819,13 +741,13 @@ export const PatientCheckIn: React.FC = () => {
                 {/* Mobile OPD Hours badge */}
                 <span className="sm:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                   <Clock className="w-3 h-3 text-blue-500 shrink-0" />
-                  <span>OPD Hours: {clinic?.openingHours || DEFAULT_CLINIC_DATA.openingHours || '08:30 AM - 08:30 PM'}</span>
+                  <span>OPD Hours: {clinic?.openingHours || 'See the hospital desk'}</span>
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 flex items-start gap-1 mt-1 font-medium leading-snug">
                 <MapPin className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
                 <span className="break-words">
-                  {clinic?.address || DEFAULT_CLINIC_DATA.address}
+                  {clinic?.address || ''}
                 </span>
               </p>
             </div>
@@ -834,7 +756,7 @@ export const PatientCheckIn: React.FC = () => {
           <div className="text-right shrink-0 pl-4 border-l border-slate-100 dark:border-slate-800 hidden sm:block">
             <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">OPD Hours</span>
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 font-mono">
-              {clinic?.openingHours || DEFAULT_CLINIC_DATA.openingHours || '08:30 AM - 08:30 PM'}
+              {clinic?.openingHours || 'See the hospital desk'}
             </span>
           </div>
         </div>

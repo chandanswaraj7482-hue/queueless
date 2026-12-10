@@ -1335,7 +1335,7 @@ export const QueuelessWebsite: React.FC = () => {
                         Interactive Live OPD Synchronizer
                       </h3>
                       <span className="text-[10px] bg-blue-950/80 text-cyan-300 font-bold px-2 py-0.5 rounded-full border border-blue-800/80 font-mono">
-                        0.2s Latency
+                        Live sync
                       </span>
                     </div>
                     <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
@@ -2734,7 +2734,7 @@ export const QueuelessWebsite: React.FC = () => {
               One Unified OS Powering Every OPD Touchpoint
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-normal leading-relaxed">
-              From entrance QR admission to doctor cabin consultation, pharmacy billing, and boardroom analytics — all synchronized in under 0.2 seconds.
+              From entrance QR admission to doctor cabin consultation, pharmacy billing, and boardroom analytics — all kept in sync live.
             </p>
 
             {/* Desktop Segmented 5-Pillar Tabs */}
@@ -2949,7 +2949,7 @@ export const QueuelessWebsite: React.FC = () => {
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>Ultra-low latency WebSocket updates (&lt; 200ms instantaneous sync)</span>
+                      <span>Live WebSocket updates on every screen, no refresh needed</span>
                     </li>
                   </ul>
                   <div className="pt-3">
@@ -3715,7 +3715,7 @@ export const QueuelessWebsite: React.FC = () => {
                     </span>
                   </div>
                   <span className="text-[9px] font-mono text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-100 dark:bg-emerald-950/80 border border-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded-full">
-                    0.2s Live Sync
+                    Live Sync
                   </span>
                 </div>
 

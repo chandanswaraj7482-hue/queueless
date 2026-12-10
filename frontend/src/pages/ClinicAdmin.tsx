@@ -3554,12 +3554,17 @@ export const ClinicAdmin: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const cleanPhone = addonWhatsappNumber.replace(/\D/g, '').slice(-10) || '9876543210';
+                  const cleanPhone = addonWhatsappNumber.replace(/\D/g, '').slice(-10);
+                  if (cleanPhone.length !== 10) {
+                    showToast('Enter your 10-digit WhatsApp number first, then send the test.');
+                    return;
+                  }
+                  const firstDoc = (clinic as any)?.doctors?.[0];
                   const text =
-                    `🏥 *${clinic?.name || 'City Health Multi-Specialty Hospital'} - OPD Live Alert*\n\n` +
+                    `🏥 *${clinic?.name || 'Your hospital'} - OPD Live Alert*\n\n` +
                     `Hello Patient! Your turn is approaching.\n\n` +
                     `🎫 *Token:* A-104\n` +
-                    `👨‍⚕️ *Doctor:* Dr. Rohan Sharma, MD (Cabin 1)\n` +
+                    `👨‍⚕️ *Doctor:* ${firstDoc ? `${firstDoc.displayName} (${firstDoc.roomNumber || 'Cabin 1'})` : 'Your doctor (Cabin 1)'}\n` +
                     `⏳ *Estimated Wait:* 4 Minutes (1 Patient Ahead)\n\n` +
                     `🔗 *Track Live Token on Mobile:*\n` +
                     `https://queueless-os.vercel.app/${activeSlug}/check-in\n\n` +

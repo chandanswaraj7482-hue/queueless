@@ -65,3 +65,17 @@ can read a password back: the admin panel only sets new ones. Logging in with a 
   values only in the Vercel and Render dashboards.
 - Change the passwords of any hospital that still uses a factory default.
 - Switch `DODO_ENVIRONMENT` to `live_mode` and use live product IDs and a live webhook secret.
+
+## How each piece actually deploys (checked 2026-12-10)
+
+- **Frontend (`queueless-os`)**: builds on every push to `main`, but the public domain
+  `queueless-os.vercel.app` is a manual alias. After a deploy, point it at the new build:
+  `vercel alias set <new-deployment-url> queueless-os.vercel.app` (run in `frontend/`).
+- **API (`queueless-api`, served at `queueless-api-rho.vercel.app`)**: not connected to git.
+  Deploy from `backend/` with `vercel deploy --prod`. `backend/.vercelignore` keeps `.env*`
+  files out of the upload.
+- **Sockets (Render `queueless-backend`)**: auto-deploys from `main` (free plan sleeps; first
+  request after idle can take ~1 minute).
+- Vercel API already has `SOCKET_RELAY_URL` and `SOCKET_RELAY_SECRET`. Render still needs the
+  same `SOCKET_RELAY_SECRET` (value in `private/SOCKET_RELAY_SECRET.txt`, git-ignored), plus
+  `FOUNDER_PASSWORD` (12+ chars) on both hosts to open the founder console.

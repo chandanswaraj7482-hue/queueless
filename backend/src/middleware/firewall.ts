@@ -155,6 +155,7 @@ export const wafInspectionMiddleware = (req: Request, res: Response, next: NextF
 // ============================================================================
 const ALLOWED_ORIGINS = [
   'https://queueless-os.vercel.app',
+  'https://queueless-96kw.onrender.com',
   'https://queueless-96kv.onrender.com',
   'https://queueless-backend.onrender.com',
   'https://queueless-api-rho.vercel.app',

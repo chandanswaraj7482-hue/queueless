@@ -6,7 +6,7 @@ The app runs as three pieces:
 |---|---|---|
 | Frontend (`frontend/`) | Vercel | React app (patient, reception, doctor, TV, admin, founder) |
 | REST API (`backend/`) | Vercel (`queueless-api-rho.vercel.app`) | All `/api/v1/...` requests |
-| Socket server (`backend/`, same code) | Render (`queueless-backend.onrender.com`, see `render.yaml`) | Live updates over socket.io |
+| Socket server (`backend/`, same code) | Render (`queueless-96kw.onrender.com`, see `render.yaml`) | Live updates over socket.io |
 
 Vercel functions can't hold sockets, so the API on Vercel pushes every live event to Render
 over a signed HTTP call (`POST /internal/socket-relay`). Render checks the signature and sends
@@ -23,7 +23,7 @@ Never put real values in `render.yaml` or anywhere in git.
 | `DATABASE_URL`, `DATABASE_URL_POOLED` | both | Postgres (Neon). Same database for both. |
 | `SESSION_SECRET` | both | **Same value on both**, 32+ random characters. Signs staff and patient sessions. |
 | `SOCKET_RELAY_SECRET` | both | **Same value on both**, 32+ random characters. Signs Vercel → Render events. |
-| `SOCKET_RELAY_URL` | Vercel API only | `https://queueless-backend.onrender.com` (no trailing slash). |
+| `SOCKET_RELAY_URL` | Vercel API only | `https://queueless-96kw.onrender.com` (no trailing slash). |
 | `FOUNDER_PASSWORD` | both | 12+ characters. Comma-separate to allow more than one. |
 | `CLIENT_URL` / `FRONTEND_URL` / `CORS_ORIGIN` | both | The public frontend URL(s). |
 | `DODO_PAYMENTS_API_KEY` (or `DODO_API_KEY`) | both | Dodo key for the mode below. |

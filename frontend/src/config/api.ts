@@ -9,4 +9,4 @@ export const SOCKET_BASE_URL: string =
   (import.meta as any).env?.VITE_SOCKET_URL ||
   // Dev-only override: the socket carries staff session tokens, so never follow it in production.
   (isLocal && typeof window !== 'undefined' && localStorage.getItem('queueless_custom_socket_url')) ||
-  (isLocal ? 'http://localhost:5001' : 'https://queueless-backend.onrender.com');
+  (isLocal ? 'http://localhost:5001' : 'https://queueless-96kw.onrender.com');
